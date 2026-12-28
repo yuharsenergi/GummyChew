@@ -1,0 +1,6 @@
+{
+  "name": "MarkDock",
+  "description": "Offline browser-based Markdown editor and live preview with a Postman/Insomnia-style multi-tab layout, VS Code keyboard shortcuts, syntax highlighting, dark/light theme customization, document history, and PDF export.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
