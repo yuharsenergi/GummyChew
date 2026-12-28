@@ -12,7 +12,7 @@ export function AboutModal({open, onClose}: AboutModalProps) {
   if (!open) return null;
 
   const handleCopyHandle = () => {
-    navigator.clipboard?.writeText('https://github.com/GummyChew').catch(() => {});
+    navigator.clipboard?.writeText('https://github.com/yuharsenergi/GummyChew').catch(() => {});
     setCopied(true);
     window.setTimeout(() => setCopied(false), 1500);
   };
@@ -69,12 +69,12 @@ export function AboutModal({open, onClose}: AboutModalProps) {
               <div>
                 <div className="text-sm font-semibold text-primary">GummyChew</div>
                 <a
-                  href="https://github.com/GummyChew"
+                  href="https://github.com/yuharsenergi/GummyChew"
                   target="_blank"
                   rel="noopener noreferrer"
                   className="font-mono text-xs text-accent hover:underline"
                 >
-                  github.com/GummyChew
+                  github.com/yuharsenergi/GummyChew
                 </a>
               </div>
               <button

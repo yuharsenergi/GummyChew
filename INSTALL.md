@@ -56,4 +56,4 @@ npx esbuild src/main.tsx \
 
 ## Credit
 
-Built for offline Markdown writing workflows by **GummyChew** (`https://github.com/GummyChew`).
+Built for offline Markdown writing workflows by **GummyChew** (`https://github.com/yuharsenergi/GummyChew`).

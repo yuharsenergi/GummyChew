@@ -16,7 +16,6 @@ import {
   Keyboard,
   Link2,
   Moon,
-  Palette,
   PanelLeft,
   PencilLine,
   Printer,
@@ -25,6 +24,7 @@ import {
   RotateCcw,
   Save,
   Search,
+  Settings,
   Smile,
   Sun,
   Table2,
@@ -42,10 +42,12 @@ import {HistorySidebar} from './components/HistorySidebar';
 import {MarkdownEditor, MarkdownEditorHandle} from './components/MarkdownEditor';
 import {MarkdownPreview, MarkdownPreviewHandle} from './components/MarkdownPreview';
 import {PWAInstallButton} from './components/PWAInstallButton';
+import {SettingsModal} from './components/SettingsModal';
 import {ShortcutsModal} from './components/ShortcutsModal';
 import {StatusBar} from './components/StatusBar';
 import {ThemeCustomizer} from './components/ThemeCustomizer';
-import {applyThemeToDocument} from './data/themes';
+import {createInitialTabs} from './data/starterDocs';
+import {DEFAULT_THEME_CONFIG, applyThemeToDocument} from './data/themes';
 import {useOnlineStatus} from './hooks/usePWAInstall';
 import {
   CursorStats,
@@ -65,6 +67,8 @@ import {
 import {renderMarkdownToSafeHtml} from './utils/markdown';
 import {
   WorkspaceBackup,
+  clearSessionAndCache,
+  clearTabsAndHistoryOnly,
   countDocumentStats,
   createBackupObject,
   hasSavedSession,
@@ -127,6 +131,9 @@ export default function App() {
   const [showShortcutsModal, setShowShortcutsModal] = useState(false);
   const [showPdfModal, setShowPdfModal] = useState(false);
   const [showClearHistoryConfirm, setShowClearHistoryConfirm] = useState(false);
+  const [showSettingsModal, setShowSettingsModal] = useState(false);
+  const [showClearTabsConfirm, setShowClearTabsConfirm] = useState(false);
+  const [showClearCacheConfirm, setShowClearCacheConfirm] = useState(false);
   const [showEmojiPicker, setShowEmojiPicker] = useState(false);
   const [emojiAnchorRect, setEmojiAnchorRect] = useState<DOMRect | null>(null);
   const [pdfOptions, setPdfOptions] = useState<PdfExportOptions>(DEFAULT_PDF_OPTIONS);
@@ -492,6 +499,9 @@ export default function App() {
         setShowShortcutsModal(false);
         setShowPdfModal(false);
         setShowClearHistoryConfirm(false);
+        setShowSettingsModal(false);
+        setShowClearTabsConfirm(false);
+        setShowClearCacheConfirm(false);
         setShowEmojiPicker(false);
         setEditingTabId(null);
         return;
@@ -633,16 +643,6 @@ export default function App() {
 
             <button
               type="button"
-              onClick={() => setShowThemeModal(true)}
-              className="inline-flex items-center gap-1.5 rounded-md border border-theme bg-canvas px-2.5 py-1 text-xs font-medium text-secondary hover:bg-elevated hover:text-primary transition-colors cursor-pointer whitespace-nowrap shrink-0"
-              title="Customize theme and editor appearance"
-            >
-              <Palette className="h-3.5 w-3.5 text-accent" />
-              <span className="hidden sm:inline">Theme</span>
-            </button>
-
-            <button
-              type="button"
               onClick={() => setShowShortcutsModal(true)}
               className="rounded-md p-1.5 text-secondary hover:bg-elevated hover:text-primary transition-colors cursor-pointer"
               title="Keyboard shortcuts"
@@ -659,6 +659,17 @@ export default function App() {
             >
               <Info className="h-3.5 w-3.5" />
               <span className="hidden sm:inline">About</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setShowSettingsModal(true)}
+              className="inline-flex items-center gap-1.5 rounded-md border border-theme bg-canvas px-2.5 py-1 text-xs font-medium text-secondary hover:bg-elevated hover:text-primary transition-colors cursor-pointer whitespace-nowrap shrink-0"
+              title="Settings & Clear Cache"
+              aria-label="Settings"
+            >
+              <Settings className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">Settings</span>
             </button>
           </div>
         </header>
@@ -1343,6 +1354,60 @@ export default function App() {
           showToast('All document history has been cleared.');
         }}
         onCancel={() => setShowClearHistoryConfirm(false)}
+      />
+
+      <SettingsModal
+        open={showSettingsModal}
+        tabCount={tabs.length}
+        historyCount={history.length}
+        onExportBackup={handleExportBackup}
+        onOpenTheme={() => setShowThemeModal(true)}
+        onOpenShortcuts={() => setShowShortcutsModal(true)}
+        onRequestClearTabsOnly={() => setShowClearTabsConfirm(true)}
+        onRequestResetAll={() => setShowClearCacheConfirm(true)}
+        onClose={() => setShowSettingsModal(false)}
+      />
+
+      <ConfirmModal
+        open={showClearTabsConfirm}
+        title="Clear Saved Tabs Only?"
+        message="All saved tabs and document history will be cleared and replaced with the default starter workspace. Your theme, font, zoom, and editor preferences will stay untouched."
+        confirmLabel="Clear Tabs"
+        danger
+        onConfirm={() => {
+          setShowClearTabsConfirm(false);
+          clearTabsAndHistoryOnly();
+          const freshTabs = createInitialTabs();
+          setTabs(freshTabs);
+          setActiveTabId(freshTabs[0].id);
+          setHistory([]);
+          lastAutoSnapshotRef.current = '';
+          showToast('Saved tabs and history cleared. Theme preserved.');
+        }}
+        onCancel={() => setShowClearTabsConfirm(false)}
+      />
+
+      <ConfirmModal
+        open={showClearCacheConfirm}
+        title="Reset All & Clear Cache?"
+        message="This will clear everything—saved tabs, document history, theme/font/zoom preferences, layout state, and offline browser cache—and reset MarkDock to factory defaults."
+        confirmLabel="Reset All"
+        danger
+        onConfirm={async () => {
+          setShowClearCacheConfirm(false);
+          await clearSessionAndCache();
+          const freshTabs = createInitialTabs();
+          setTabs(freshTabs);
+          setActiveTabId(freshTabs[0].id);
+          setHistory([]);
+          setThemeConfig(DEFAULT_THEME_CONFIG);
+          setViewMode('split');
+          setSidebarOpen(false);
+          setSplitRatio(50);
+          lastAutoSnapshotRef.current = '';
+          showToast('All data and browser cache reset to defaults.');
+        }}
+        onCancel={() => setShowClearCacheConfirm(false)}
       />
     </>
   );

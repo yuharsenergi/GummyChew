@@ -8,7 +8,7 @@ const STORAGE_KEYS = {
   HISTORY: 'markdock:v2:history',
   THEME: 'markdock:v2:theme',
   VIEW_MODE: 'markdock:v2:viewMode',
-  SIDEBAR_OPEN: 'markdock:v2:sidebarOpen',
+  SIDEBAR_OPEN: 'markdock:v3:sidebarOpen',
   SPLIT_RATIO: 'markdock:v2:splitRatio',
   LAST_SYNC: 'markdock:v2:lastSync',
 } as const;
@@ -127,7 +127,7 @@ export function saveViewMode(mode: ViewMode): void {
 
 export function loadSidebarOpen(): boolean {
   const stored = localStorage.getItem(STORAGE_KEYS.SIDEBAR_OPEN);
-  if (stored === null) return true;
+  if (stored === null) return false;
   return stored === 'true';
 }
 
@@ -180,4 +180,54 @@ export function createBackupObject(
     history,
     theme,
   };
+}
+
+export function getLocalStorageUsageBytes(): number {
+  let total = 0;
+  try {
+    for (let i = 0; i < localStorage.length; i++) {
+      const key = localStorage.key(i);
+      if (!key || !key.startsWith('markdock:')) continue;
+      const val = localStorage.getItem(key) || '';
+      total += (key.length + val.length) * 2;
+    }
+  } catch {
+    // ignore
+  }
+  return total;
+}
+
+export async function clearSessionAndCache(): Promise<void> {
+  try {
+    const keysToRemove: string[] = [];
+    for (let i = 0; i < localStorage.length; i++) {
+      const key = localStorage.key(i);
+      if (key && key.startsWith('markdock:')) {
+        keysToRemove.push(key);
+      }
+    }
+    keysToRemove.forEach((k) => localStorage.removeItem(k));
+  } catch {
+    // ignore
+  }
+
+  try {
+    if ('caches' in window) {
+      const cacheNames = await window.caches.keys();
+      await Promise.all(cacheNames.map((name) => window.caches.delete(name)));
+    }
+  } catch {
+    // ignore
+  }
+}
+
+export function clearTabsAndHistoryOnly(): void {
+  try {
+    localStorage.removeItem(STORAGE_KEYS.TABS);
+    localStorage.removeItem(STORAGE_KEYS.ACTIVE_TAB);
+    localStorage.removeItem(STORAGE_KEYS.HISTORY);
+    localStorage.removeItem(STORAGE_KEYS.LAST_SYNC);
+  } catch {
+    // ignore
+  }
 }
