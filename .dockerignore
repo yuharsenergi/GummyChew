@@ -1,0 +1,9 @@
+node_modules
+dist
+dist-esbuild
+.git
+.gitignore
+.env
+.env.*
+*.log
+bun.lock

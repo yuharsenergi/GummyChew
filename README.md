@@ -1,0 +1,88 @@
+# MarkDock — Offline Markdown Studio
+
+**MarkDock** is a fast, **100% offline** browser-based Markdown editor and live preview workbench inspired by **Postman** and **Insomnia**. All documents, themes, zoom preferences, and version history are stored locally in your browser via `localStorage` and a **PWA Service Worker** cache—no backend, no database, and zero external internet requests required at runtime.
+
+---
+
+## Features
+
+- **Postman / Insomnia-Style Multi-Tab Layout** — Open, switch, double-click to rename, and close multiple `.md` tabs with dirty indicators and a resizable split pane (`Editor` / `Split` / `Preview`).
+- **VS Code-Style Code Editor (CodeMirror 6)** — Includes `Ctrl+X` cut line/selection, `Alt+↑/↓` move line, `Ctrl+D` multiple word mark / multi-cursor, `Ctrl+H` find & replace, `Ctrl+F` find, `Ctrl+Shift+K` delete line, `Ctrl+B`/`Ctrl+I` bold/italic, `Ctrl+/`, `Alt+Click`, code folding, and per-tab Undo/Redo history.
+- **Live Preview with Syntax Highlighting** — Powered locally by `marked`, `highlight.js`, and `DOMPurify` with GitHub Flavored Markdown (tables, task lists, blockquotes, fenced code blocks, and one-click Copy buttons).
+- **Offline Emoji & Symbols Picker** — Searchable toolbar picker with categories (`Symbols`, `Docs`, `Faces`, `Tech`, `Math`) and a **Char / Code** toggle to insert raw symbols (e.g. `©`, `®`, `™`, `→`) or HTML/Markdown entities (e.g. `&copy;`, `&reg;`, `&trade;`, `&rarr;`, `&mdash;`).
+- **Mobile-Friendly Zoom Controls** — Inline **Zoom Out**, clickable percentage reset (`100%`), **Zoom In**, and **Reset Zoom** (`70%`–`200%`, plus `Ctrl+-` / `Ctrl++` / `Ctrl+0`) right on the editor toolbar and preview-only bar.
+- **Theme & Editor Customization** — Inside **Settings → Theme & Font**, switch between **Dark** and **Light** modes, 6 curated theme presets (`Obsidian Ink`, `Midnight Code`, `Forest Night`, `Crisp Paper`, `Warm Sepia`, `Soft Slate`), 6 accent colors, font sizes, font family (`Sans` / `Serif` / `Mono`), line height, tab size, word wrap, line numbers, and sync scroll.
+- **Collapsible Document History Sidebar** — Collapsed by default; expand anytime to search saved snapshots, restore into a new tab or current tab, browse open tabs, launch starter templates, or export/import full JSON workspace backups.
+- **Calm 1-Minute Auto-Save & Session Restore** — Automatically snapshots unsaved changes every 1 minute and restores your last session from local browser storage on reload.
+- **Local File I/O & Export** — Load local `.md` / `.markdown` / `.txt` / `.mdx` files (or drag and drop), download `.md`, export standalone `.html` with embedded syntax styles, and **Export PDF** as crisp vector text with syntax highlighting.
+- **Session Cache Management** — Top-right **Settings** panel includes storage usage summary, **Clear Data Only** (resets tabs/history while keeping your theme), and **Reset All & Clear Cache** (factory reset).
+- **Full Offline PWA** — Includes Web App Manifest, Service Worker precaching, PNG icons, and an in-app install button.
+
+---
+
+## Quick Start
+
+### Option 1: Run Locally with Node.js
+
+> **`esbuild` Note:** Version `2.28` does not exist on npm (`esbuild` uses `0.x`). The latest stable release is `0.28.2` (`esbuild@^0.28.0`). See [`INSTALL.md`](./INSTALL.md) for the full offline installation guideline.
+
+```bash
+npm install
+npm run dev
+```
+
+Open `http://localhost:3000` in your browser.
+
+To build the static production bundle:
+
+```bash
+npm run build
+npm run preview -- --port 4173
+```
+
+### Option 2: Run with Docker Compose
+
+Build and start MarkDock in a lightweight Nginx container on port **`8080`**:
+
+```bash
+docker compose up -d --build
+```
+
+Then open **`http://localhost:8080`** in your browser.
+
+To stop the container:
+
+```bash
+docker compose down
+```
+
+---
+
+## Project Structure
+
+```text
+├── Dockerfile            # Multi-stage Node 22 + Nginx Alpine build
+├── docker-compose.yml    # One-command container orchestration (port 8080)
+├── nginx.conf            # Static SPA routing, gzip, SW cache rules
+├── INSTALL.md            # Detailed offline installation guide
+├── public/               # PWA icons (SVG, 192px, 512px, maskable, iOS)
+└── src/
+    ├── components/       # Editor, Preview, Sidebar, Modals, EmojiPicker, StatusBar
+    ├── data/             # Theme presets, starter docs, offline emoji catalog
+    ├── hooks/            # PWA install & offline connectivity hooks
+    ├── types/            # TypeScript interfaces
+    └── utils/            # Markdown parser, localStorage, file operations
+```
+
+---
+
+## Credits
+
+- **Author & Auditor:** [GummyChew](https://github.com/yuharsenergi/GummyChew)
+- **Supported by:** Google AI
+
+---
+
+## Visitor Traffic
+
+![Visitor Counter](https://komarev.com/ghpvc/?username=yuharsenergi&repo=GummyChew&label=Visitors&color=6366f1&style=flat-square)
