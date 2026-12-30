@@ -1,6 +1,7 @@
 import {getThemePreset} from '../data/themes';
 import {ThemeConfig} from '../types/workspace';
 import {renderMarkdownToSafeHtml} from './markdown';
+import {PlantUmlConfig} from './plantuml';
 import {WorkspaceBackup} from './storage';
 
 export function ensureMdExtension(name: string): string {
@@ -27,15 +28,20 @@ export function downloadMarkdownFile(title: string, content: string): void {
   triggerDownload(content, ensureMdExtension(title), 'text/markdown;charset=utf-8');
 }
 
-export function downloadStandaloneHtml(title: string, content: string, theme: ThemeConfig): void {
+export function downloadStandaloneHtml(
+  title: string,
+  content: string,
+  theme: ThemeConfig,
+  plantUmlConfig?: PlantUmlConfig
+): void {
   const preset = getThemePreset(theme.presetId);
-  const htmlBody = renderMarkdownToSafeHtml(content);
+  const htmlBody = renderMarkdownToSafeHtml(content, plantUmlConfig);
   const cssVars = Object.entries(preset.vars)
     .map(([k, v]) => `${k}: ${v};`)
     .join('\n      ');
 
   const doc = `<!doctype html>
-<html lang="id">
+<html lang="en">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />

@@ -66,6 +66,13 @@ import {
 } from './utils/fileOps';
 import {renderMarkdownToSafeHtml} from './utils/markdown';
 import {
+  PlantUmlConfig,
+  clearPlantUmlConfig,
+  getDefaultPlantUmlConfig,
+  loadPlantUmlConfig,
+  savePlantUmlConfig,
+} from './utils/plantuml';
+import {
   WorkspaceBackup,
   clearSessionAndCache,
   clearTabsAndHistoryOnly,
@@ -119,6 +126,7 @@ export default function App() {
   );
   const [history, setHistory] = useState<HistoryEntry[]>(() => loadHistory());
   const [themeConfig, setThemeConfig] = useState<ThemeConfig>(() => loadThemeConfig());
+  const [plantUmlConfig, setPlantUmlConfig] = useState<PlantUmlConfig>(() => loadPlantUmlConfig());
   const [viewMode, setViewMode] = useState<ViewMode>(() => loadViewMode());
   const [sidebarOpen, setSidebarOpen] = useState<boolean>(() => loadSidebarOpen());
   const [splitRatio, setSplitRatio] = useState<number>(() => loadSplitRatio());
@@ -170,8 +178,8 @@ export default function App() {
   );
 
   const printHtml = useMemo(
-    () => renderMarkdownToSafeHtml(activeTab?.content || ''),
-    [activeTab?.content]
+    () => renderMarkdownToSafeHtml(activeTab?.content || '', plantUmlConfig),
+    [activeTab?.content, plantUmlConfig]
   );
 
   const showToast = useCallback((message: string, tone: 'ok' | 'warn' = 'ok') => {
@@ -192,6 +200,9 @@ export default function App() {
     applyThemeToDocument(themeConfig);
     saveThemeConfig(themeConfig);
   }, [themeConfig]);
+
+  // Persist PlantUML configuration
+  useEffect(() => savePlantUmlConfig(plantUmlConfig), [plantUmlConfig]);
 
   // Persist layout state
   useEffect(() => saveViewMode(viewMode), [viewMode]);
@@ -1221,6 +1232,7 @@ export default function App() {
                       ref={previewRef}
                       content={activeTab?.content || ''}
                       themeConfig={themeConfig}
+                      plantUmlConfig={plantUmlConfig}
                       onScrollRatio={(ratio) => {
                         if (themeConfig.syncScroll && viewMode === 'split') {
                           editorRef.current?.scrollToRatio(ratio);
@@ -1323,7 +1335,7 @@ export default function App() {
         onPrintPdf={handlePrintPdf}
         onDownloadHtml={() => {
           if (activeTab) {
-            downloadStandaloneHtml(activeTab.title, activeTab.content, themeConfig);
+            downloadStandaloneHtml(activeTab.title, activeTab.content, themeConfig, plantUmlConfig);
             showToast('Standalone HTML file downloaded.');
           }
           setShowPdfModal(false);
@@ -1360,6 +1372,8 @@ export default function App() {
         open={showSettingsModal}
         tabCount={tabs.length}
         historyCount={history.length}
+        plantUmlConfig={plantUmlConfig}
+        onChangePlantUml={setPlantUmlConfig}
         onExportBackup={handleExportBackup}
         onOpenTheme={() => setShowThemeModal(true)}
         onOpenShortcuts={() => setShowShortcutsModal(true)}
@@ -1396,11 +1410,13 @@ export default function App() {
         onConfirm={async () => {
           setShowClearCacheConfirm(false);
           await clearSessionAndCache();
+          clearPlantUmlConfig();
           const freshTabs = createInitialTabs();
           setTabs(freshTabs);
           setActiveTabId(freshTabs[0].id);
           setHistory([]);
           setThemeConfig(DEFAULT_THEME_CONFIG);
+          setPlantUmlConfig(getDefaultPlantUmlConfig());
           setViewMode('split');
           setSidebarOpen(false);
           setSplitRatio(50);

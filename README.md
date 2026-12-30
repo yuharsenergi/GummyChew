@@ -58,12 +58,23 @@ docker compose down
 
 ---
 
+## Self-Hosted PlantUML (Optional)
+
+MarkDock stays **100% offline by default** with zero external requests. To render ```` ```plantuml ```` or ```` ```puml ```` fenced code blocks using your own PlantUML server (for example `https://plantuml.myhosting.com`), configure it in any of three ways:
+
+1. **Config file (`markdock.config.ts`)** — Set default `enabled`, `serverUrl`, and `format` (`'svg'` or `'png'`).
+2. **Environment variables (`.env`)** — Override at build time with `VITE_PLANTUML_ENABLED`, `VITE_PLANTUML_URL`, and `VITE_PLANTUML_FORMAT` (see `.env.example`).
+3. **Runtime UI** — Toggle and change the server URL anytime inside **Settings → PlantUML Server** (stored locally in your browser).
+
+---
+
 ## Project Structure
 
 ```text
 ├── Dockerfile            # Multi-stage Node 22 + Nginx Alpine build
 ├── docker-compose.yml    # One-command container orchestration (port 8080)
 ├── nginx.conf            # Static SPA routing, gzip, SW cache rules
+├── markdock.config.ts    # Default app configuration (self-hosted PlantUML)
 ├── INSTALL.md            # Detailed offline installation guide
 ├── public/               # PWA icons (SVG, 192px, 512px, maskable, iOS)
 └── src/
@@ -71,7 +82,7 @@ docker compose down
     ├── data/             # Theme presets, starter docs, offline emoji catalog
     ├── hooks/            # PWA install & offline connectivity hooks
     ├── types/            # TypeScript interfaces
-    └── utils/            # Markdown parser, localStorage, file operations
+    └── utils/            # Markdown parser, PlantUML encoder, localStorage, file ops
 ```
 
 ---

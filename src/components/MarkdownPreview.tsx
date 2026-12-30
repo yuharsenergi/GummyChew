@@ -1,6 +1,7 @@
 import {forwardRef, useImperativeHandle, useMemo, useRef} from 'react';
 import {ThemeConfig} from '../types/workspace';
 import {renderMarkdownToSafeHtml} from '../utils/markdown';
+import {PlantUmlConfig} from '../utils/plantuml';
 
 export interface MarkdownPreviewHandle {
   scrollToRatio: (ratio: number) => void;
@@ -9,6 +10,7 @@ export interface MarkdownPreviewHandle {
 interface MarkdownPreviewProps {
   content: string;
   themeConfig: ThemeConfig;
+  plantUmlConfig?: PlantUmlConfig;
   onScrollRatio?: (ratio: number) => void;
 }
 
@@ -19,11 +21,14 @@ const FONT_FAMILY_MAP = {
 } as const;
 
 export const MarkdownPreview = forwardRef<MarkdownPreviewHandle, MarkdownPreviewProps>(
-  function MarkdownPreview({content, themeConfig, onScrollRatio}, ref) {
+  function MarkdownPreview({content, themeConfig, plantUmlConfig, onScrollRatio}, ref) {
     const containerRef = useRef<HTMLDivElement | null>(null);
     const ignoreScrollRef = useRef(false);
 
-    const renderedHtml = useMemo(() => renderMarkdownToSafeHtml(content), [content]);
+    const renderedHtml = useMemo(
+      () => renderMarkdownToSafeHtml(content, plantUmlConfig),
+      [content, plantUmlConfig]
+    );
 
     useImperativeHandle(ref, () => ({
       scrollToRatio: (ratio: number) => {
@@ -50,6 +55,20 @@ export const MarkdownPreview = forwardRef<MarkdownPreviewHandle, MarkdownPreview
 
     const handleClick = (e: React.MouseEvent<HTMLDivElement>) => {
       const target = e.target as HTMLElement;
+
+      // Toggle PlantUML Diagram <-> Source view
+      const toggleBtn = target.closest<HTMLButtonElement>('.plantuml-toggle-btn');
+      if (toggleBtn) {
+        const wrapper = toggleBtn.closest('.plantuml-wrapper');
+        const sourceEl = wrapper?.querySelector('.plantuml-source');
+        if (sourceEl) {
+          const isHidden = sourceEl.classList.toggle('hidden');
+          toggleBtn.textContent = isHidden ? 'Source' : 'Hide Source';
+        }
+        return;
+      }
+
+      // Copy code / PlantUML source button
       const btn = target.closest<HTMLButtonElement>('.code-copy-btn');
       if (!btn) return;
       const encoded = btn.getAttribute('data-code') || '';
@@ -68,11 +87,22 @@ export const MarkdownPreview = forwardRef<MarkdownPreviewHandle, MarkdownPreview
       }
     };
 
+    // Safe error handler for unreachable self-hosted PlantUML server (no inline onerror)
+    const handleErrorCapture = (e: React.SyntheticEvent<HTMLDivElement>) => {
+      const img = e.target as HTMLElement;
+      if (!img.classList?.contains('plantuml-img')) return;
+      img.classList.add('hidden');
+      const wrapper = img.closest('.plantuml-wrapper');
+      wrapper?.querySelector('.plantuml-error')?.classList.remove('hidden');
+      wrapper?.querySelector('.plantuml-source')?.classList.remove('hidden');
+    };
+
     return (
       <div
         ref={containerRef}
         onScroll={handleScroll}
         onClick={handleClick}
+        onErrorCapture={handleErrorCapture}
         className="h-full w-full overflow-y-auto bg-canvas px-6 py-6 md:px-9 md:py-7"
         aria-label="Markdown Preview"
       >

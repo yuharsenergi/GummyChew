@@ -1,11 +1,14 @@
 import {Download, FileX2, Keyboard, Palette, Trash2, X} from 'lucide-react';
 import {useMemo} from 'react';
+import {PlantUmlConfig} from '../utils/plantuml';
 import {getLocalStorageUsageBytes} from '../utils/storage';
 
 interface SettingsModalProps {
   open: boolean;
   tabCount: number;
   historyCount: number;
+  plantUmlConfig: PlantUmlConfig;
+  onChangePlantUml: (next: PlantUmlConfig) => void;
   onExportBackup: () => void;
   onOpenTheme: () => void;
   onOpenShortcuts: () => void;
@@ -25,6 +28,8 @@ export function SettingsModal({
   open,
   tabCount,
   historyCount,
+  plantUmlConfig,
+  onChangePlantUml,
   onExportBackup,
   onOpenTheme,
   onOpenShortcuts,
@@ -48,7 +53,7 @@ export function SettingsModal({
       onClick={onClose}
     >
       <div
-        className="w-full max-w-md rounded-lg border border-theme bg-surface text-primary"
+        className="w-full max-w-md max-h-[88vh] overflow-y-auto rounded-lg border border-theme bg-surface text-primary"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between border-b border-theme px-5 py-3.5">
@@ -91,6 +96,66 @@ export function SettingsModal({
               <Keyboard className="h-3.5 w-3.5 text-secondary" />
               Shortcuts
             </button>
+          </div>
+
+          {/* Self-Hosted PlantUML Server */}
+          <div className="rounded-md border border-theme bg-canvas p-3.5 space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <div className="text-xs font-semibold text-primary">PlantUML Server</div>
+                <div className="text-[11px] text-muted">
+                  Defaults from <span className="font-mono">markdock.config.ts</span>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() =>
+                  onChangePlantUml({...plantUmlConfig, enabled: !plantUmlConfig.enabled})
+                }
+                className={`rounded-md border px-2.5 py-1 text-[11px] font-medium transition-colors cursor-pointer ${
+                  plantUmlConfig.enabled
+                    ? 'border-[var(--accent)] bg-accent-soft text-accent'
+                    : 'border-theme bg-elevated text-secondary hover:text-primary'
+                }`}
+              >
+                {plantUmlConfig.enabled ? 'Enabled' : 'Disabled'}
+              </button>
+            </div>
+
+            <div className="space-y-2">
+              <label className="block">
+                <span className="mb-1 block text-[11px] text-secondary">Server URL</span>
+                <input
+                  type="url"
+                  value={plantUmlConfig.serverUrl}
+                  onChange={(e) =>
+                    onChangePlantUml({...plantUmlConfig, serverUrl: e.target.value})
+                  }
+                  placeholder="https://plantuml.myhosting.com"
+                  className="w-full rounded-md border border-theme bg-surface px-2.5 py-1.5 font-mono text-xs text-primary placeholder:text-muted focus:border-[var(--accent)] focus:outline-none"
+                />
+              </label>
+
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] text-secondary">Output Format</span>
+                <div className="grid grid-cols-2 gap-1 rounded-md border border-theme bg-surface p-0.5">
+                  {(['svg', 'png'] as const).map((fmt) => (
+                    <button
+                      key={fmt}
+                      type="button"
+                      onClick={() => onChangePlantUml({...plantUmlConfig, format: fmt})}
+                      className={`rounded px-2.5 py-0.5 font-mono text-[11px] uppercase transition-colors cursor-pointer ${
+                        plantUmlConfig.format === fmt
+                          ? 'bg-elevated text-primary'
+                          : 'text-muted hover:text-primary'
+                      }`}
+                    >
+                      {fmt}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
           </div>
 
           {/* Local Session Summary */}
