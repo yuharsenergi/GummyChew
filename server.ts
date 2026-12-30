@@ -1,6 +1,5 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
-import http from 'node:http';
 import path from 'node:path';
 import {DatabaseSync} from 'node:sqlite';
 import express, {Request, Response} from 'express';
@@ -281,18 +280,48 @@ app.use((err: unknown, _req: Request, res: Response, _next: express.NextFunction
   res.status(500).json({error: 'Internal server error.'});
 });
 
-async function startServer() {
-  const server = http.createServer(app);
+function listenWithFallback(
+  startPort: number,
+  maxAttempts = 20
+): Promise<ReturnType<typeof app.listen>> {
+  return new Promise((resolve, reject) => {
+    let attempt = 0;
 
+    const tryListen = (port: number) => {
+      const srv = app.listen(port, '0.0.0.0');
+
+      const onError = (err: NodeJS.ErrnoException) => {
+        srv.removeListener('listening', onListening);
+        if (err.code === 'EADDRINUSE' && attempt < maxAttempts) {
+          attempt += 1;
+          const nextPort = attempt < maxAttempts ? port + 1 : 0;
+          console.warn(
+            `Port ${port} is already in use, trying ${nextPort === 0 ? 'an available port' : `port ${nextPort}`}...`
+          );
+          tryListen(nextPort);
+        } else {
+          reject(err);
+        }
+      };
+
+      const onListening = () => {
+        srv.removeListener('error', onError);
+        resolve(srv);
+      };
+
+      srv.once('error', onError);
+      srv.once('listening', onListening);
+    };
+
+    tryListen(startPort);
+  });
+}
+
+async function startServer() {
   if (!IS_PROD) {
-    const hmrEnabled = process.env.DISABLE_HMR !== 'true';
     const {createServer} = await import('vite');
     const vite = await createServer({
-      server: {
-        middlewareMode: true,
-        hmr: hmrEnabled ? {server} : false,
-        watch: hmrEnabled ? {} : null,
-      },
+      server: {middlewareMode: true},
       appType: 'spa',
     });
     app.use(vite.middlewares);
@@ -315,9 +344,10 @@ async function startServer() {
     });
   }
 
-  server.listen(PORT, '0.0.0.0', () => {
-    console.log(`MarkDock server listening on http://0.0.0.0:${PORT} (SQLite: ${DB_PATH})`);
-  });
+  const server = await listenWithFallback(PORT);
+  const addr = server.address();
+  const actualPort = typeof addr === 'object' && addr ? addr.port : PORT;
+  console.log(`MarkDock server listening on http://0.0.0.0:${actualPort} (SQLite: ${DB_PATH})`);
 
   const shutdown = () => {
     server.close(() => {
