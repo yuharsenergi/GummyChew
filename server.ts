@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import http from 'node:http';
 import path from 'node:path';
 import {DatabaseSync} from 'node:sqlite';
 import express, {Request, Response} from 'express';
@@ -281,10 +282,17 @@ app.use((err: unknown, _req: Request, res: Response, _next: express.NextFunction
 });
 
 async function startServer() {
+  const server = http.createServer(app);
+
   if (!IS_PROD) {
+    const hmrEnabled = process.env.DISABLE_HMR !== 'true';
     const {createServer} = await import('vite');
     const vite = await createServer({
-      server: {middlewareMode: true},
+      server: {
+        middlewareMode: true,
+        hmr: hmrEnabled ? {server} : false,
+        watch: hmrEnabled ? {} : null,
+      },
       appType: 'spa',
     });
     app.use(vite.middlewares);
@@ -307,7 +315,7 @@ async function startServer() {
     });
   }
 
-  const server = app.listen(PORT, '0.0.0.0', () => {
+  server.listen(PORT, '0.0.0.0', () => {
     console.log(`MarkDock server listening on http://0.0.0.0:${PORT} (SQLite: ${DB_PATH})`);
   });
 
