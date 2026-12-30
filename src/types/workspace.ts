@@ -89,4 +89,6 @@ export interface PdfExportOptions {
   colorScheme: 'light' | 'current';
   includeHeader: boolean;
   margin: 'compact' | 'normal' | 'wide';
+  scale: number;
+  fitToPage: boolean;
 }

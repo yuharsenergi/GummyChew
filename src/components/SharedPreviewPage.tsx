@@ -3,70 +3,169 @@ import {
   Check,
   Copy,
   FileWarning,
+  Loader2,
   Moon,
   PencilLine,
   Printer,
+  RefreshCw,
   RotateCcw,
   Sun,
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
-import {useEffect, useMemo, useState} from 'react';
+import {useCallback, useEffect, useMemo, useState} from 'react';
 import {DEFAULT_THEME_CONFIG, applyThemeToDocument} from '../data/themes';
 import {ThemeConfig} from '../types/workspace';
 import {renderMarkdownToSafeHtml} from '../utils/markdown';
 import {loadPlantUmlConfig} from '../utils/plantuml';
-import {copyTextToClipboard, decodeSharedDoc} from '../utils/shareLink';
+import {
+  ShareRoute,
+  copyTextToClipboard,
+  decodeSharedDoc,
+  fetchShortShare,
+} from '../utils/shareLink';
 import {loadThemeConfig} from '../utils/storage';
 import {MarkdownPreview} from './MarkdownPreview';
 
 interface SharedPreviewPageProps {
-  encoded: string;
+  route: Exclude<ShareRoute, null>;
   onOpenInEditor: (title: string, content: string) => void;
   onBackToApp: () => void;
 }
 
 export function SharedPreviewPage({
-  encoded,
+  route,
   onOpenInEditor,
   onBackToApp,
 }: SharedPreviewPageProps) {
   const [themeConfig, setThemeConfig] = useState<ThemeConfig>(() => {
     const stored = loadThemeConfig();
-    const decoded = decodeSharedDoc(encoded);
-    if (decoded?.mode) {
-      return {
-        ...DEFAULT_THEME_CONFIG,
-        ...stored,
-        mode: decoded.mode,
-        presetId: decoded.mode === 'light' ? 'crisp-paper' : 'obsidian-ink',
-      };
+    if (route.kind === 'hash') {
+      const decoded = decodeSharedDoc(route.encoded);
+      if (decoded?.mode) {
+        return {
+          ...DEFAULT_THEME_CONFIG,
+          ...stored,
+          mode: decoded.mode,
+          presetId: decoded.mode === 'light' ? 'crisp-paper' : 'obsidian-ink',
+        };
+      }
     }
     return stored;
   });
 
   const plantUmlConfig = useMemo(() => loadPlantUmlConfig(), []);
 
-  const docState = useMemo(() => {
-    const decoded = decodeSharedDoc(encoded || '');
-    if (!decoded) {
+  const [loading, setLoading] = useState(route.kind === 'sqlite');
+  const [docState, setDocState] = useState<{
+    title: string;
+    content: string;
+    updatedAt?: number;
+    error?: string;
+  }>(() => {
+    if (route.kind === 'hash') {
+      const decoded = decodeSharedDoc(route.encoded);
+      if (!decoded) {
+        return {
+          title: 'Invalid Share Link',
+          content: '',
+          error:
+            'This shared preview link could not be decoded. It may have been truncated or corrupted.',
+        };
+      }
       return {
-        title: 'Invalid Share Link',
-        content: '',
-        updatedAt: undefined as number | undefined,
-        error:
-          'This shared preview link could not be decoded. It may have been truncated or corrupted.',
+        title: decoded.title,
+        content: decoded.content,
+        updatedAt: decoded.updatedAt,
       };
     }
-    return {
+    return {title: 'Loading...', content: ''};
+  });
+
+  const [copied, setCopied] = useState(false);
+
+  const loadSqliteShare = useCallback(
+    async (silent = false) => {
+      if (route.kind !== 'sqlite') return;
+      if (!route.id) {
+        setLoading(false);
+        setDocState({
+          title: 'Invalid Share Link',
+          content: '',
+          error: 'This short share link is missing a valid document ID.',
+        });
+        return;
+      }
+      if (!silent) setLoading(true);
+      try {
+        const doc = await fetchShortShare(route.id);
+        setDocState({
+          title: doc.title,
+          content: doc.content,
+          updatedAt: doc.updatedAt,
+        });
+        if (doc.mode) {
+          setThemeConfig((prev) =>
+            prev.mode === doc.mode
+              ? prev
+              : {
+                  ...prev,
+                  mode: doc.mode!,
+                  presetId: doc.mode === 'light' ? 'crisp-paper' : 'obsidian-ink',
+                }
+          );
+        }
+      } catch (err) {
+        setDocState({
+          title: 'Document Not Found',
+          content: '',
+          error:
+            err instanceof Error
+              ? err.message
+              : 'Could not load this shared document from the SQLite server.',
+        });
+      } finally {
+        setLoading(false);
+      }
+    },
+    [route]
+  );
+
+  // Fetch on mount / route change
+  useEffect(() => {
+    if (route.kind === 'sqlite') {
+      loadSqliteShare(false);
+      return;
+    }
+    const decoded = decodeSharedDoc(route.encoded);
+    setLoading(false);
+    if (!decoded) {
+      setDocState({
+        title: 'Invalid Share Link',
+        content: '',
+        error:
+          'This shared preview link could not be decoded. It may have been truncated or corrupted.',
+      });
+      return;
+    }
+    setDocState({
       title: decoded.title,
       content: decoded.content,
       updatedAt: decoded.updatedAt,
-      error: undefined as string | undefined,
-    };
-  }, [encoded]);
+    });
+  }, [route, loadSqliteShare]);
 
-  const [copied, setCopied] = useState(false);
+  // Gently refresh SQLite share when viewer returns to tab
+  useEffect(() => {
+    if (route.kind !== 'sqlite') return;
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        loadSqliteShare(true);
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => document.removeEventListener('visibilitychange', onVisibility);
+  }, [route.kind, loadSqliteShare]);
 
   // Apply theme CSS variables
   useEffect(() => {
@@ -75,17 +174,20 @@ export function SharedPreviewPage({
 
   // Keep document title in sync
   useEffect(() => {
-    if (!docState.error && docState.title) {
+    if (!loading && !docState.error && docState.title) {
       document.title = `${docState.title} — MarkDock Preview`;
     }
     return () => {
       document.title = 'MarkDock — Offline Markdown Studio';
     };
-  }, [docState.title, docState.error]);
+  }, [loading, docState.title, docState.error]);
 
   const printHtml = useMemo(
-    () => (docState.error ? '' : renderMarkdownToSafeHtml(docState.content, plantUmlConfig)),
-    [docState.content, docState.error, plantUmlConfig]
+    () =>
+      loading || docState.error
+        ? ''
+        : renderMarkdownToSafeHtml(docState.content, plantUmlConfig),
+    [loading, docState.content, docState.error, plantUmlConfig]
   );
 
   const currentZoom = themeConfig.zoom || 100;
@@ -125,7 +227,7 @@ export function SharedPreviewPage({
             <span className="truncate text-sm font-semibold text-primary">
               {docState.title}
             </span>
-            {!docState.error && (
+            {!loading && !docState.error && (
               <span className="hidden md:inline-flex items-center rounded-md border border-theme bg-elevated px-2 py-0.5 text-[11px] font-medium text-muted shrink-0">
                 Read-only Preview
               </span>
@@ -179,6 +281,18 @@ export function SharedPreviewPage({
               )}
             </div>
 
+            {route.kind === 'sqlite' && !loading && (
+              <button
+                type="button"
+                onClick={() => loadSqliteShare(false)}
+                className="rounded-md p-1.5 text-secondary hover:bg-elevated hover:text-primary transition-colors cursor-pointer"
+                title="Refresh latest saved version"
+                aria-label="Refresh shared document"
+              >
+                <RefreshCw className="h-4 w-4" />
+              </button>
+            )}
+
             <button
               type="button"
               onClick={handleToggleTheme}
@@ -193,7 +307,7 @@ export function SharedPreviewPage({
               )}
             </button>
 
-            {!docState.error && (
+            {!loading && !docState.error && (
               <>
                 <button
                   type="button"
@@ -235,7 +349,12 @@ export function SharedPreviewPage({
 
         {/* Body */}
         <main className="min-h-0 flex-1 overflow-hidden">
-          {docState.error ? (
+          {loading ? (
+            <div className="flex h-full items-center justify-center gap-2 text-xs text-muted">
+              <Loader2 className="h-4 w-4 animate-spin text-accent" />
+              Loading shared document...
+            </div>
+          ) : docState.error ? (
             <div className="flex h-full flex-col items-center justify-center p-6 text-center">
               <div className="max-w-md rounded-lg border border-theme bg-surface p-6">
                 <FileWarning className="mx-auto h-8 w-8 text-amber-500" />
@@ -262,8 +381,8 @@ export function SharedPreviewPage({
       </div>
 
       {/* Print / PDF Sheet */}
-      {!docState.error && (
-        <div className="print-only-root print-light">
+      {!loading && !docState.error && (
+        <div className="print-only-root print-light print-fit-page">
           <div className="print-document-sheet">
             <div className="print-doc-header">
               <span>{docState.title}</span>

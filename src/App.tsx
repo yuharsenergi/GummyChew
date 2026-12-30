@@ -67,6 +67,7 @@ import {
   ensureMdExtension,
   readLocalTextFile,
 } from './utils/fileOps';
+import {downloadOdtFile, downloadXlsxFile} from './utils/exporters';
 import {renderMarkdownToSafeHtml} from './utils/markdown';
 import {
   PlantUmlConfig,
@@ -76,8 +77,9 @@ import {
   savePlantUmlConfig,
 } from './utils/plantuml';
 import {
+  ShareRoute,
   clearShareRouteFromLocation,
-  getShareHashFromLocation,
+  getShareRouteFromLocation,
 } from './utils/shareLink';
 import {
   WorkspaceBackup,
@@ -112,6 +114,8 @@ const DEFAULT_PDF_OPTIONS: PdfExportOptions = {
   colorScheme: 'light',
   includeHeader: true,
   margin: 'normal',
+  scale: 100,
+  fitToPage: true,
 };
 
 const PRINT_MARGIN_MM: Record<PdfExportOptions['margin'], string> = {
@@ -150,7 +154,7 @@ export default function App() {
   const [showClearTabsConfirm, setShowClearTabsConfirm] = useState(false);
   const [showClearCacheConfirm, setShowClearCacheConfirm] = useState(false);
   const [showShareModal, setShowShareModal] = useState(false);
-  const [shareHash, setShareHash] = useState<string | null>(() => getShareHashFromLocation());
+  const [shareRoute, setShareRoute] = useState<ShareRoute>(() => getShareRouteFromLocation());
   const [showEmojiPicker, setShowEmojiPicker] = useState(false);
   const [emojiAnchorRect, setEmojiAnchorRect] = useState<DOMRect | null>(null);
   const [pdfOptions, setPdfOptions] = useState<PdfExportOptions>(DEFAULT_PDF_OPTIONS);
@@ -197,7 +201,7 @@ export default function App() {
     toastTimerRef.current = window.setTimeout(() => setToast(null), 2600);
   }, []);
 
-  const isShareMode = shareHash !== null;
+  const isShareMode = shareRoute !== null;
 
   // Welcome back toast when last local session is restored (only in editor mode)
   useEffect(() => {
@@ -208,7 +212,7 @@ export default function App() {
 
   // Listen for hash/history navigation between share preview and editor
   useEffect(() => {
-    const onRouteChange = () => setShareHash(getShareHashFromLocation());
+    const onRouteChange = () => setShareRoute(getShareRouteFromLocation());
     window.addEventListener('hashchange', onRouteChange);
     window.addEventListener('popstate', onRouteChange);
     return () => {
@@ -644,13 +648,13 @@ export default function App() {
     }
   };
 
-  if (shareHash !== null) {
+  if (shareRoute !== null) {
     return (
       <SharedPreviewPage
-        encoded={shareHash}
+        route={shareRoute}
         onOpenInEditor={(title, content) => {
           clearShareRouteFromLocation();
-          setShareHash(null);
+          setShareRoute(null);
           const now = Date.now();
           const newTab: MarkdownTab = {
             id: makeId('tab'),
@@ -667,7 +671,7 @@ export default function App() {
         }}
         onBackToApp={() => {
           clearShareRouteFromLocation();
-          setShareHash(null);
+          setShareRoute(null);
         }}
       />
     );
@@ -996,15 +1000,15 @@ export default function App() {
                   </button>
                 </div>
 
-                {/* Primary CTA: Export PDF */}
+                {/* Primary CTA: Export */}
                 <button
                   type="button"
                   onClick={() => setShowPdfModal(true)}
                   className="inline-flex items-center gap-1.5 rounded-md bg-accent px-3 py-1.5 text-xs font-medium text-white hover:bg-accent-hover transition-colors cursor-pointer whitespace-nowrap shrink-0"
-                  title="Export document to PDF with syntax highlighting (Ctrl+Shift+P)"
+                  title="Export document as PDF, HTML, ODT, or XLSX (Ctrl+Shift+P)"
                 >
                   <Printer className="h-3.5 w-3.5" />
-                  Export PDF
+                  Export
                 </button>
               </div>
             </div>
@@ -1373,9 +1377,14 @@ export default function App() {
       <div
         className={`print-only-root ${
           pdfOptions.colorScheme === 'light' ? 'print-light' : 'print-current'
-        }`}
+        } ${pdfOptions.fitToPage ? 'print-fit-page' : ''}`}
       >
-        <div className="print-document-sheet">
+        <div
+          className="print-document-sheet"
+          style={{
+            zoom: Math.min(1.5, Math.max(0.5, (pdfOptions.scale || 100) / 100)),
+          }}
+        >
           {pdfOptions.includeHeader && (
             <div className="print-doc-header">
               <span>{activeTab?.title || 'Document'}</span>
@@ -1415,8 +1424,36 @@ export default function App() {
         onPrintPdf={handlePrintPdf}
         onDownloadHtml={() => {
           if (activeTab) {
-            downloadStandaloneHtml(activeTab.title, activeTab.content, themeConfig, plantUmlConfig);
+            downloadStandaloneHtml(
+              activeTab.title,
+              activeTab.content,
+              themeConfig,
+              plantUmlConfig,
+              pdfOptions
+            );
             showToast('Standalone HTML file downloaded.');
+          }
+          setShowPdfModal(false);
+        }}
+        onDownloadOdt={async () => {
+          if (activeTab) {
+            try {
+              await downloadOdtFile(activeTab.title, activeTab.content, pdfOptions);
+              showToast('Formatted ODT document downloaded.');
+            } catch {
+              showToast('Failed to export ODT document.', 'warn');
+            }
+          }
+          setShowPdfModal(false);
+        }}
+        onDownloadXlsx={() => {
+          if (activeTab) {
+            try {
+              downloadXlsxFile(activeTab.title, activeTab.content);
+              showToast('Excel XLSX workbook downloaded.');
+            } catch {
+              showToast('Failed to export XLSX workbook.', 'warn');
+            }
           }
           setShowPdfModal(false);
         }}
@@ -1427,12 +1464,19 @@ export default function App() {
 
       <ShareModal
         open={showShareModal}
+        tabId={activeTab?.id || ''}
         title={activeTab?.title || 'Document.md'}
         content={activeTab?.content || ''}
         themeMode={themeConfig.mode}
         onDownloadHtml={() => {
           if (activeTab) {
-            downloadStandaloneHtml(activeTab.title, activeTab.content, themeConfig, plantUmlConfig);
+            downloadStandaloneHtml(
+              activeTab.title,
+              activeTab.content,
+              themeConfig,
+              plantUmlConfig,
+              pdfOptions
+            );
             showToast('Standalone HTML file downloaded.');
           }
           setShowShareModal(false);

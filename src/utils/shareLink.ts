@@ -14,8 +14,22 @@ interface CompactPayload {
   u?: number;
 }
 
+export interface StoredShareRef {
+  id: string;
+  editToken: string;
+  updatedAt: number;
+}
+
+export type ShareRoute =
+  | {kind: 'sqlite'; id: string}
+  | {kind: 'hash'; encoded: string}
+  | null;
+
 export const SHARE_HASH_PREFIX = '#share=';
+export const SHORT_SHARE_PREFIX = '#s/';
 export const SAFE_URL_LENGTH_WARN = 16000;
+const SHARE_REFS_KEY = 'markdock:v3:shares';
+const SHORT_ID_RE = /^[A-Za-z0-9_-]{6,32}$/;
 
 function bytesToBase64Url(bytes: Uint8Array): string {
   let binary = '';
@@ -75,11 +89,21 @@ export function buildStaticShareUrl(payload: SharedDocPayload): string {
   return `${base}${SHARE_HASH_PREFIX}${encoded}`;
 }
 
-export function getShareHashFromLocation(): string | null {
+export function buildShortShareUrl(id: string): string {
+  const base = `${window.location.origin}${window.location.pathname}`;
+  return `${base}${SHORT_SHARE_PREFIX}${encodeURIComponent(id)}`;
+}
+
+export function getShareRouteFromLocation(): ShareRoute {
   const hash = window.location.hash || '';
+  if (hash.startsWith(SHORT_SHARE_PREFIX)) {
+    const id = hash.slice(SHORT_SHARE_PREFIX.length).trim();
+    if (SHORT_ID_RE.test(id)) return {kind: 'sqlite', id};
+    return {kind: 'sqlite', id: ''};
+  }
   if (hash.startsWith(SHARE_HASH_PREFIX)) {
     const encoded = hash.slice(SHARE_HASH_PREFIX.length);
-    return encoded ? encoded : null;
+    return encoded ? {kind: 'hash', encoded} : null;
   }
   return null;
 }
@@ -87,6 +111,144 @@ export function getShareHashFromLocation(): string | null {
 export function clearShareRouteFromLocation(): void {
   const cleanUrl = `${window.location.origin}${window.location.pathname}`;
   window.history.replaceState(null, '', cleanUrl);
+}
+
+/**
+ * Local map of tabId -> { id, editToken } so authors can update or delete
+ * their SQLite short link without changing the URL.
+ */
+function readAllShareRefs(): Record<string, StoredShareRef> {
+  try {
+    const raw = localStorage.getItem(SHARE_REFS_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as Record<string, StoredShareRef>;
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+export function getStoredShareRef(tabId: string): StoredShareRef | null {
+  if (!tabId) return null;
+  const all = readAllShareRefs();
+  return all[tabId] || null;
+}
+
+export function saveStoredShareRef(tabId: string, ref: StoredShareRef): void {
+  if (!tabId) return;
+  try {
+    const all = readAllShareRefs();
+    all[tabId] = ref;
+    localStorage.setItem(SHARE_REFS_KEY, JSON.stringify(all));
+  } catch {
+    // ignore quota errors
+  }
+}
+
+export function removeStoredShareRef(tabId: string): void {
+  if (!tabId) return;
+  try {
+    const all = readAllShareRefs();
+    delete all[tabId];
+    localStorage.setItem(SHARE_REFS_KEY, JSON.stringify(all));
+  } catch {
+    // ignore
+  }
+}
+
+export async function checkShareApiAvailable(): Promise<boolean> {
+  const controller = new AbortController();
+  const timer = window.setTimeout(() => controller.abort(), 2500);
+  try {
+    const res = await fetch('/api/health', {signal: controller.signal, cache: 'no-store'});
+    if (!res.ok) return false;
+    const data = (await res.json()) as {ok?: boolean};
+    return Boolean(data?.ok);
+  } catch {
+    return false;
+  } finally {
+    window.clearTimeout(timer);
+  }
+}
+
+export async function createShortShare(payload: {
+  title: string;
+  content: string;
+  mode: 'dark' | 'light';
+}): Promise<StoredShareRef> {
+  const res = await fetch('/api/shares', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify(payload),
+  });
+  const data = (await res.json().catch(() => ({}))) as {
+    id?: string;
+    editToken?: string;
+    updatedAt?: number;
+    error?: string;
+  };
+  if (!res.ok || !data.id || !data.editToken) {
+    throw new Error(data.error || 'Failed to create short share link.');
+  }
+  return {
+    id: data.id,
+    editToken: data.editToken,
+    updatedAt: data.updatedAt ?? Date.now(),
+  };
+}
+
+export async function fetchShortShare(id: string): Promise<SharedDocPayload> {
+  if (!SHORT_ID_RE.test(id)) {
+    throw new Error('Invalid short share ID.');
+  }
+  const res = await fetch(`/api/shares/${encodeURIComponent(id)}`, {cache: 'no-store'});
+  const data = (await res.json().catch(() => ({}))) as {
+    title?: string;
+    content?: string;
+    mode?: 'dark' | 'light';
+    updatedAt?: number;
+    error?: string;
+  };
+  if (!res.ok || typeof data.content !== 'string') {
+    throw new Error(data.error || 'Shared document was not found.');
+  }
+  return {
+    title: data.title || 'Shared Document.md',
+    content: data.content,
+    mode: data.mode === 'light' ? 'light' : 'dark',
+    updatedAt: data.updatedAt,
+  };
+}
+
+export async function updateShortShare(
+  id: string,
+  editToken: string,
+  payload: {title: string; content: string; mode: 'dark' | 'light'}
+): Promise<{updatedAt: number}> {
+  const res = await fetch(`/api/shares/${encodeURIComponent(id)}`, {
+    method: 'PUT',
+    headers: {
+      'Content-Type': 'application/json',
+      'X-Edit-Token': editToken,
+    },
+    body: JSON.stringify(payload),
+  });
+  const data = (await res.json().catch(() => ({}))) as {updatedAt?: number; error?: string};
+  if (!res.ok) {
+    throw new Error(data.error || 'Failed to update short share link.');
+  }
+  return {updatedAt: data.updatedAt ?? Date.now()};
+}
+
+export async function deleteShortShare(id: string, editToken: string): Promise<void> {
+  const res = await fetch(`/api/shares/${encodeURIComponent(id)}`, {
+    method: 'DELETE',
+    headers: {'X-Edit-Token': editToken},
+  });
+  if (!res.ok && res.status !== 404) {
+    const data = (await res.json().catch(() => ({}))) as {error?: string};
+    throw new Error(data.error || 'Failed to delete short share link.');
+  }
 }
 
 /**

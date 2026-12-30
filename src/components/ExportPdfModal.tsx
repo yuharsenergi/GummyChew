@@ -1,4 +1,13 @@
-import {FileCode2, Printer, X} from 'lucide-react';
+import {
+  FileCode2,
+  FileSpreadsheet,
+  FileText,
+  Minus,
+  Plus,
+  Printer,
+  RotateCcw,
+  X,
+} from 'lucide-react';
 import {PdfExportOptions} from '../types/workspace';
 
 interface ExportPdfModalProps {
@@ -8,8 +17,12 @@ interface ExportPdfModalProps {
   onChange: (next: PdfExportOptions) => void;
   onPrintPdf: () => void;
   onDownloadHtml: () => void;
+  onDownloadOdt: () => void;
+  onDownloadXlsx: () => void;
   onClose: () => void;
 }
+
+const SCALE_PRESETS = [70, 85, 100, 120] as const;
 
 export function ExportPdfModal({
   open,
@@ -18,6 +31,8 @@ export function ExportPdfModal({
   onChange,
   onPrintPdf,
   onDownloadHtml,
+  onDownloadOdt,
+  onDownloadXlsx,
   onClose,
 }: ExportPdfModalProps) {
   if (!open) return null;
@@ -26,22 +41,24 @@ export function ExportPdfModal({
     onChange({...options, [key]: value});
   };
 
+  const currentScale = Math.min(150, Math.max(50, options.scale || 100));
+
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4"
       role="dialog"
       aria-modal="true"
-      aria-label="Export to PDF"
+      aria-label="Export Document"
       onClick={onClose}
     >
       <div
-        className="w-full max-w-md rounded-lg border border-theme bg-surface text-primary"
+        className="w-full max-w-lg rounded-lg border border-theme bg-surface text-primary"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between border-b border-theme px-5 py-3.5">
-          <div>
-            <h2 className="text-sm font-semibold text-primary">Export PDF (Syntax Highlighting)</h2>
-            <p className="truncate text-xs text-muted max-w-[300px]">{documentTitle}</p>
+          <div className="min-w-0">
+            <h2 className="text-sm font-semibold text-primary">Export Document</h2>
+            <p className="truncate text-xs text-muted max-w-[360px]">{documentTitle}</p>
           </div>
           <button
             type="button"
@@ -55,7 +72,7 @@ export function ExportPdfModal({
 
         <div className="space-y-4 p-5">
           <p className="rounded-md border border-theme-subtle bg-canvas p-3 text-xs leading-relaxed text-secondary">
-            Uses your browser&apos;s vector print engine (<span className="font-mono">Save as PDF</span>) completely offline — text stays crisp, selectable, and full code syntax highlighting colors are preserved.
+            Export completely offline as crisp vector <strong>PDF</strong>, standalone <strong>HTML</strong>, formatted <strong>ODT</strong> (LibreOffice / Word), or structured <strong>XLSX</strong> spreadsheet (each Markdown table becomes its own worksheet).
           </p>
 
           <div className="grid grid-cols-2 gap-3">
@@ -164,26 +181,143 @@ export function ExportPdfModal({
             </div>
           </div>
 
-          <label className="flex items-center gap-2.5 text-xs text-secondary cursor-pointer select-none">
-            <input
-              type="checkbox"
-              checked={options.includeHeader}
-              onChange={(e) => update('includeHeader', e.target.checked)}
-              className="h-4 w-4 accent-[var(--accent)]"
-            />
-            Include document title &amp; print date header
-          </label>
+          {/* Export Render Zoom / Scale Control */}
+          <div className="rounded-md border border-theme bg-canvas p-3 space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-medium text-secondary">
+                Render Zoom / Scale (PDF, HTML, ODT)
+              </span>
+              <span className="font-mono text-xs font-semibold tabular-nums text-primary">
+                {currentScale}%
+              </span>
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => update('scale', Math.max(50, currentScale - 5))}
+                disabled={currentScale <= 50}
+                className="rounded border border-theme bg-surface p-1 text-secondary hover:bg-elevated hover:text-primary disabled:opacity-35 transition-colors cursor-pointer"
+                title="Zoom Out Render (-5%)"
+                aria-label="Zoom out export render"
+              >
+                <Minus className="h-3.5 w-3.5" />
+              </button>
+              <input
+                type="range"
+                min={50}
+                max={150}
+                step={5}
+                value={currentScale}
+                onChange={(e) => update('scale', Number(e.target.value))}
+                className="flex-1 accent-[var(--accent)] cursor-pointer"
+                aria-label="Export render scale percentage"
+              />
+              <button
+                type="button"
+                onClick={() => update('scale', Math.min(150, currentScale + 5))}
+                disabled={currentScale >= 150}
+                className="rounded border border-theme bg-surface p-1 text-secondary hover:bg-elevated hover:text-primary disabled:opacity-35 transition-colors cursor-pointer"
+                title="Zoom In Render (+5%)"
+                aria-label="Zoom in export render"
+              >
+                <Plus className="h-3.5 w-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => update('scale', 100)}
+                disabled={currentScale === 100}
+                className="rounded border border-theme bg-surface p-1 text-secondary hover:bg-elevated hover:text-primary disabled:opacity-35 transition-colors cursor-pointer"
+                title="Reset to 100%"
+                aria-label="Reset export scale"
+              >
+                <RotateCcw className="h-3.5 w-3.5" />
+              </button>
+            </div>
+            <div className="flex items-center gap-1.5 flex-wrap">
+              {SCALE_PRESETS.map((pct) => (
+                <button
+                  key={pct}
+                  type="button"
+                  onClick={() => update('scale', pct)}
+                  className={`rounded border px-2 py-0.5 font-mono text-[11px] tabular-nums transition-colors cursor-pointer ${
+                    currentScale === pct
+                      ? 'border-[var(--accent)] bg-accent-soft text-accent font-medium'
+                      : 'border-theme bg-surface text-muted hover:text-primary'
+                  }`}
+                >
+                  {pct}%
+                </button>
+              ))}
+              <button
+                type="button"
+                onClick={() => {
+                  update('fitToPage', true);
+                  onChange({
+                    ...options,
+                    fitToPage: true,
+                    scale: options.orientation === 'landscape' ? 95 : 85,
+                  });
+                }}
+                className="ml-auto rounded border border-theme bg-surface px-2 py-0.5 text-[11px] font-medium text-secondary hover:bg-elevated hover:text-primary transition-colors cursor-pointer"
+              >
+                Fit to {options.paperSize.toUpperCase()}
+              </button>
+            </div>
+          </div>
+
+          <div className="space-y-2">
+            <label className="flex items-center gap-2.5 text-xs text-secondary cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={options.fitToPage}
+                onChange={(e) => update('fitToPage', e.target.checked)}
+                className="h-4 w-4 accent-[var(--accent)]"
+              />
+              Fit wide text, code lines, tables &amp; images to page width
+            </label>
+
+            <label className="flex items-center gap-2.5 text-xs text-secondary cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={options.includeHeader}
+                onChange={(e) => update('includeHeader', e.target.checked)}
+                className="h-4 w-4 accent-[var(--accent)]"
+              />
+              Include document title &amp; export date header
+            </label>
+          </div>
         </div>
 
-        <div className="flex items-center justify-between gap-2 border-t border-theme px-5 py-3">
-          <button
-            type="button"
-            onClick={onDownloadHtml}
-            className="inline-flex items-center gap-1.5 rounded-md border border-theme bg-canvas px-3 py-1.5 text-xs font-medium text-secondary hover:bg-elevated hover:text-primary transition-colors cursor-pointer whitespace-nowrap"
-          >
-            <FileCode2 className="h-3.5 w-3.5" />
-            Download HTML
-          </button>
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-theme px-5 py-3">
+          <div className="flex items-center gap-1.5 flex-wrap">
+            <button
+              type="button"
+              onClick={onDownloadHtml}
+              className="inline-flex items-center gap-1.5 rounded-md border border-theme bg-canvas px-2.5 py-1.5 text-xs font-medium text-secondary hover:bg-elevated hover:text-primary transition-colors cursor-pointer whitespace-nowrap"
+              title="Export standalone HTML file"
+            >
+              <FileCode2 className="h-3.5 w-3.5" />
+              HTML
+            </button>
+            <button
+              type="button"
+              onClick={onDownloadOdt}
+              className="inline-flex items-center gap-1.5 rounded-md border border-theme bg-canvas px-2.5 py-1.5 text-xs font-medium text-secondary hover:bg-elevated hover:text-primary transition-colors cursor-pointer whitespace-nowrap"
+              title="Export OpenDocument Text (.odt) for LibreOffice / Word"
+            >
+              <FileText className="h-3.5 w-3.5" />
+              ODT
+            </button>
+            <button
+              type="button"
+              onClick={onDownloadXlsx}
+              className="inline-flex items-center gap-1.5 rounded-md border border-theme bg-canvas px-2.5 py-1.5 text-xs font-medium text-secondary hover:bg-elevated hover:text-primary transition-colors cursor-pointer whitespace-nowrap"
+              title="Export Excel workbook (.xlsx)"
+            >
+              <FileSpreadsheet className="h-3.5 w-3.5" />
+              XLSX
+            </button>
+          </div>
 
           <button
             type="button"

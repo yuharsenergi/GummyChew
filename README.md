@@ -40,17 +40,17 @@ npm run build
 npm run preview -- --port 4173
 ```
 
-### Option 2: Run with Docker Compose
+### Option 2: Run with Docker Compose (with Local SQLite Short Links)
 
-Build and start MarkDock in a lightweight Nginx container on port **`8080`**:
+Build and start MarkDock (Node 22 + Express + built-in SQLite) on port **`8080`**:
 
 ```bash
 docker compose up -d --build
 ```
 
-Then open **`http://localhost:8080`** in your browser.
+Then open **`http://localhost:8080`** in your browser. Shared short links (`/#s/<id>`) are persisted locally inside the `markdock-data` Docker volume (`/data/shares.db`). To inspect `shares.db` directly on your host machine, switch the volume in `docker-compose.yml` to `./data:/data`.
 
-To stop the container:
+To stop the container (data is preserved in the volume):
 
 ```bash
 docker compose down
@@ -71,18 +71,19 @@ MarkDock stays **100% offline by default** with zero external requests. To rende
 ## Project Structure
 
 ```text
-├── Dockerfile            # Multi-stage Node 22 + Nginx Alpine build
-├── docker-compose.yml    # One-command container orchestration (port 8080)
-├── nginx.conf            # Static SPA routing, gzip, SW cache rules
+├── server.ts             # Express + Node 22 built-in SQLite API for short share links
+├── Dockerfile            # Multi-stage Node 22 Alpine build (non-root runtime)
+├── docker-compose.yml    # Container orchestration (port 8080 + persistent SQLite volume)
+├── nginx.conf            # Optional reverse-proxy / static SPA config
 ├── markdock.config.ts    # Default app configuration (self-hosted PlantUML)
 ├── INSTALL.md            # Detailed offline installation guide
 ├── public/               # PWA icons (SVG, 192px, 512px, maskable, iOS)
 └── src/
-    ├── components/       # Editor, Preview, Sidebar, Modals, EmojiPicker, StatusBar
+    ├── components/       # Editor, Preview, Sidebar, Modals, ShareModal, EmojiPicker
     ├── data/             # Theme presets, starter docs, offline emoji catalog
     ├── hooks/            # PWA install & offline connectivity hooks
     ├── types/            # TypeScript interfaces
-    └── utils/            # Markdown parser, PlantUML encoder, localStorage, file ops
+    └── utils/            # Markdown parser, PlantUML, ODT/XLSX exporters, share API
 ```
 
 ---

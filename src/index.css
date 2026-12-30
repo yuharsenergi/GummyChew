@@ -303,8 +303,9 @@
    ========================================================= */
 .md-prose {
   color: var(--text-primary);
-  max-width: 78ch;
-  margin: 0 auto;
+  width: 100%;
+  max-width: 100%;
+  margin: 0;
   overflow-wrap: break-word;
 }
 .md-prose h1,
@@ -605,6 +606,32 @@
   .print-only-root img {
     break-inside: avoid;
     page-break-inside: avoid;
+  }
+
+  .print-only-root.print-fit-page .table-wrapper {
+    overflow: visible !important;
+  }
+
+  .print-only-root.print-fit-page table {
+    width: 100% !important;
+    table-layout: fixed !important;
+    word-wrap: break-word !important;
+    overflow-wrap: anywhere !important;
+  }
+
+  .print-only-root.print-fit-page pre,
+  .print-only-root.print-fit-page pre code {
+    white-space: pre-wrap !important;
+    word-break: break-word !important;
+  }
+
+  .print-only-root.print-fit-page img,
+  .print-only-root.print-fit-page .plantuml-img {
+    max-width: 100% !important;
+    max-height: 250mm !important;
+    width: auto !important;
+    height: auto !important;
+    object-fit: contain !important;
   }
 
   .print-only-root h1,
