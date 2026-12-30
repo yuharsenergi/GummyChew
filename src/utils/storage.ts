@@ -3,8 +3,8 @@ import {createInitialTabs} from '../data/starterDocs';
 import {HistoryEntry, MarkdownTab, ThemeConfig, ViewMode} from '../types/workspace';
 
 const STORAGE_KEYS = {
-  TABS: 'markdock:v2:tabs',
-  ACTIVE_TAB: 'markdock:v2:activeTab',
+  TABS: 'markdock:v3:tabs',
+  ACTIVE_TAB: 'markdock:v3:activeTab',
   HISTORY: 'markdock:v2:history',
   THEME: 'markdock:v2:theme',
   VIEW_MODE: 'markdock:v2:viewMode',

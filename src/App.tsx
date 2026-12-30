@@ -766,17 +766,17 @@ export default function App() {
                     </div>
                   );
                 })}
-              </div>
 
-              <button
-                type="button"
-                onClick={() => handleNewTab()}
-                className="flex h-full w-9 shrink-0 items-center justify-center border-l border-theme text-secondary hover:bg-elevated hover:text-primary transition-colors cursor-pointer"
-                title="New tab (Ctrl+N)"
-                aria-label="New tab"
-              >
-                <FilePlus2 className="h-3.5 w-3.5" />
-              </button>
+                <button
+                  type="button"
+                  onClick={() => handleNewTab()}
+                  className="flex h-full w-9 shrink-0 items-center justify-center border-r border-theme text-secondary hover:bg-elevated hover:text-primary transition-colors cursor-pointer"
+                  title="New tab (Ctrl+N)"
+                  aria-label="New tab"
+                >
+                  <FilePlus2 className="h-3.5 w-3.5" />
+                </button>
+              </div>
             </div>
 
             {/* Active Document Action Bar (Postman request bar equivalent) */}
