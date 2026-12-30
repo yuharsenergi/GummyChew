@@ -25,6 +25,7 @@ import {
   Save,
   Search,
   Settings,
+  Share2,
   Smile,
   Sun,
   Table2,
@@ -43,6 +44,8 @@ import {MarkdownEditor, MarkdownEditorHandle} from './components/MarkdownEditor'
 import {MarkdownPreview, MarkdownPreviewHandle} from './components/MarkdownPreview';
 import {PWAInstallButton} from './components/PWAInstallButton';
 import {SettingsModal} from './components/SettingsModal';
+import {ShareModal} from './components/ShareModal';
+import {SharedPreviewPage} from './components/SharedPreviewPage';
 import {ShortcutsModal} from './components/ShortcutsModal';
 import {StatusBar} from './components/StatusBar';
 import {ThemeCustomizer} from './components/ThemeCustomizer';
@@ -72,6 +75,12 @@ import {
   loadPlantUmlConfig,
   savePlantUmlConfig,
 } from './utils/plantuml';
+import {
+  LIVE_CHANNEL_NAME,
+  LivePreviewMessage,
+  clearShareRouteFromLocation,
+  getShareRouteFromLocation,
+} from './utils/shareLink';
 import {
   WorkspaceBackup,
   clearSessionAndCache,
@@ -142,6 +151,8 @@ export default function App() {
   const [showSettingsModal, setShowSettingsModal] = useState(false);
   const [showClearTabsConfirm, setShowClearTabsConfirm] = useState(false);
   const [showClearCacheConfirm, setShowClearCacheConfirm] = useState(false);
+  const [showShareModal, setShowShareModal] = useState(false);
+  const [shareRoute, setShareRoute] = useState(() => getShareRouteFromLocation());
   const [showEmojiPicker, setShowEmojiPicker] = useState(false);
   const [emojiAnchorRect, setEmojiAnchorRect] = useState<DOMRect | null>(null);
   const [pdfOptions, setPdfOptions] = useState<PdfExportOptions>(DEFAULT_PDF_OPTIONS);
@@ -188,39 +199,100 @@ export default function App() {
     toastTimerRef.current = window.setTimeout(() => setToast(null), 2600);
   }, []);
 
-  // Welcome back toast when last local session is restored
+  const liveChannelRef = useRef<BroadcastChannel | null>(null);
+
+  // Welcome back toast when last local session is restored (only in editor mode)
   useEffect(() => {
-    if (hadSessionRef.current) {
+    if (hadSessionRef.current && shareRoute.kind === 'none') {
       showToast('Last session restored from local browser cache.');
     }
-  }, [showToast]);
+  }, [showToast, shareRoute.kind]);
 
-  // Apply theme CSS variables and .dark class
+  // Listen for hash/history navigation between share preview and editor
+  useEffect(() => {
+    const onRouteChange = () => setShareRoute(getShareRouteFromLocation());
+    window.addEventListener('hashchange', onRouteChange);
+    window.addEventListener('popstate', onRouteChange);
+    return () => {
+      window.removeEventListener('hashchange', onRouteChange);
+      window.removeEventListener('popstate', onRouteChange);
+    };
+  }, []);
+
+  // BroadcastChannel for zero-latency live auto-preview across same-browser tabs
+  useEffect(() => {
+    if (typeof BroadcastChannel === 'undefined') return;
+    try {
+      const ch = new BroadcastChannel(LIVE_CHANNEL_NAME);
+      liveChannelRef.current = ch;
+      return () => {
+        ch.close();
+        liveChannelRef.current = null;
+      };
+    } catch {
+      return undefined;
+    }
+  }, []);
+
+  // Broadcast active tab edits to any open ?live=<tabId> preview tab
+  useEffect(() => {
+    if (shareRoute.kind !== 'none' || !activeTab || !liveChannelRef.current) return;
+    const message: LivePreviewMessage = {
+      type: 'tab-update',
+      tabId: activeTab.id,
+      title: activeTab.title,
+      content: activeTab.content,
+      updatedAt: activeTab.updatedAt,
+    };
+    try {
+      liveChannelRef.current.postMessage(message);
+    } catch {
+      // ignore
+    }
+  }, [shareRoute.kind, activeTab?.id, activeTab?.title, activeTab?.content, activeTab?.updatedAt]);
+
+  // Apply theme CSS variables and .dark class (persist only in editor mode)
   useEffect(() => {
     applyThemeToDocument(themeConfig);
-    saveThemeConfig(themeConfig);
-  }, [themeConfig]);
+    if (shareRoute.kind === 'none') {
+      saveThemeConfig(themeConfig);
+    }
+  }, [themeConfig, shareRoute.kind]);
 
-  // Persist PlantUML configuration
-  useEffect(() => savePlantUmlConfig(plantUmlConfig), [plantUmlConfig]);
-
-  // Persist layout state
-  useEffect(() => saveViewMode(viewMode), [viewMode]);
-  useEffect(() => saveSidebarOpen(sidebarOpen), [sidebarOpen]);
-  useEffect(() => saveActiveTabId(activeTabId), [activeTabId]);
-  useEffect(() => saveHistory(history), [history]);
-  useEffect(() => saveSplitRatio(splitRatio), [splitRatio]);
-
-  // Gentle debounced draft persistence to localStorage
+  // Persist PlantUML configuration (editor mode only)
   useEffect(() => {
+    if (shareRoute.kind === 'none') savePlantUmlConfig(plantUmlConfig);
+  }, [plantUmlConfig, shareRoute.kind]);
+
+  // Persist layout state (editor mode only)
+  useEffect(() => {
+    if (shareRoute.kind === 'none') saveViewMode(viewMode);
+  }, [viewMode, shareRoute.kind]);
+  useEffect(() => {
+    if (shareRoute.kind === 'none') saveSidebarOpen(sidebarOpen);
+  }, [sidebarOpen, shareRoute.kind]);
+  useEffect(() => {
+    if (shareRoute.kind === 'none') saveActiveTabId(activeTabId);
+  }, [activeTabId, shareRoute.kind]);
+  useEffect(() => {
+    if (shareRoute.kind === 'none') saveHistory(history);
+  }, [history, shareRoute.kind]);
+  useEffect(() => {
+    if (shareRoute.kind === 'none') saveSplitRatio(splitRatio);
+  }, [splitRatio, shareRoute.kind]);
+
+  // Gentle debounced draft persistence to localStorage (editor mode only)
+  useEffect(() => {
+    if (shareRoute.kind !== 'none') return;
     const timer = window.setTimeout(() => {
       saveTabs(tabs);
     }, 1500);
     return () => window.clearTimeout(timer);
-  }, [tabs]);
+  }, [tabs, shareRoute.kind]);
 
-  // Save immediately before closing/refreshing tab
+  // Save immediately before closing/refreshing tab (editor mode only)
   useEffect(() => {
+    if (shareRoute.kind !== 'none') return;
     const onBeforeUnload = () => {
       saveTabs(tabs);
       saveActiveTabId(activeTabId);
@@ -228,7 +300,7 @@ export default function App() {
     };
     window.addEventListener('beforeunload', onBeforeUnload);
     return () => window.removeEventListener('beforeunload', onBeforeUnload);
-  }, [tabs, activeTabId, history]);
+  }, [tabs, activeTabId, history, shareRoute.kind]);
 
   // Record history snapshot helper
   const pushHistoryEntry = useCallback(
@@ -251,6 +323,7 @@ export default function App() {
 
   // Periodic auto-save snapshot (every 1 minute if active tab has unsaved changes)
   useEffect(() => {
+    if (shareRoute.kind !== 'none') return;
     const interval = window.setInterval(() => {
       const current = tabs.find((t) => t.id === activeTabId);
       if (!current || !current.isDirty) return;
@@ -267,7 +340,7 @@ export default function App() {
       saveTabs(tabs.map((t) => (t.id === current.id ? {...t, isDirty: false, lastSavedAt: now} : t)));
     }, 60000);
     return () => window.clearInterval(interval);
-  }, [tabs, activeTabId, pushHistoryEntry]);
+  }, [tabs, activeTabId, pushHistoryEntry, shareRoute.kind]);
 
   const handleContentChange = useCallback(
     (value: string) => {
@@ -513,6 +586,7 @@ export default function App() {
         setShowSettingsModal(false);
         setShowClearTabsConfirm(false);
         setShowClearCacheConfirm(false);
+        setShowShareModal(false);
         setShowEmojiPicker(false);
         setEditingTabId(null);
         return;
@@ -603,6 +677,37 @@ export default function App() {
       handleLoadLocalFiles(e.dataTransfer.files);
     }
   };
+
+  if (shareRoute.kind !== 'none') {
+    return (
+      <SharedPreviewPage
+        mode={shareRoute.kind}
+        encoded={shareRoute.kind === 'share' ? shareRoute.encoded : undefined}
+        liveTabId={shareRoute.kind === 'live' ? shareRoute.tabId : undefined}
+        onOpenInEditor={(title, content) => {
+          clearShareRouteFromLocation();
+          setShareRoute({kind: 'none'});
+          const now = Date.now();
+          const newTab: MarkdownTab = {
+            id: makeId('tab'),
+            title: ensureMdExtension(title),
+            content,
+            isDirty: false,
+            createdAt: now,
+            updatedAt: now,
+            lastSavedAt: now,
+          };
+          setTabs((prev) => [...prev, newTab]);
+          setActiveTabId(newTab.id);
+          showToast(`Opened copy of "${newTab.title}" in editor.`);
+        }}
+        onBackToApp={() => {
+          clearShareRouteFromLocation();
+          setShareRoute({kind: 'none'});
+        }}
+      />
+    );
+  }
 
   return (
     <>
@@ -1224,6 +1329,20 @@ export default function App() {
                       >
                         Sync Scroll: {themeConfig.syncScroll ? 'On' : 'Off'}
                       </button>
+                      <span aria-hidden="true" className="mx-1 h-4 w-px bg-[var(--border-color)]" />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          saveTabs(tabs);
+                          setShowShareModal(true);
+                        }}
+                        className="inline-flex items-center gap-1 rounded-md border border-theme bg-canvas px-2 py-0.5 text-[11px] font-medium text-secondary hover:bg-elevated hover:text-primary transition-colors cursor-pointer whitespace-nowrap"
+                        title="Share preview page"
+                        aria-label="Share preview"
+                      >
+                        <Share2 className="h-3 w-3 text-accent" />
+                        <span>Share</span>
+                      </button>
                     </div>
                   </div>
 
@@ -1344,6 +1463,22 @@ export default function App() {
       />
 
       <AboutModal open={showAboutModal} onClose={() => setShowAboutModal(false)} />
+
+      <ShareModal
+        open={showShareModal}
+        tabId={activeTab?.id || ''}
+        title={activeTab?.title || 'Document.md'}
+        content={activeTab?.content || ''}
+        themeMode={themeConfig.mode}
+        onDownloadHtml={() => {
+          if (activeTab) {
+            downloadStandaloneHtml(activeTab.title, activeTab.content, themeConfig, plantUmlConfig);
+            showToast('Standalone HTML file downloaded.');
+          }
+          setShowShareModal(false);
+        }}
+        onClose={() => setShowShareModal(false)}
+      />
 
       <ShortcutsModal open={showShortcutsModal} onClose={() => setShowShortcutsModal(false)} />
 
