@@ -6,7 +6,6 @@ import {
   Moon,
   PencilLine,
   Printer,
-  Radio,
   RotateCcw,
   Sun,
   ZoomIn,
@@ -14,97 +13,58 @@ import {
 } from 'lucide-react';
 import {useEffect, useMemo, useState} from 'react';
 import {DEFAULT_THEME_CONFIG, applyThemeToDocument} from '../data/themes';
-import {MarkdownTab, ThemeConfig} from '../types/workspace';
+import {ThemeConfig} from '../types/workspace';
 import {renderMarkdownToSafeHtml} from '../utils/markdown';
 import {loadPlantUmlConfig} from '../utils/plantuml';
-import {
-  LIVE_CHANNEL_NAME,
-  LivePreviewMessage,
-  decodeSharedDoc,
-} from '../utils/shareLink';
-import {loadTabs, loadThemeConfig} from '../utils/storage';
+import {copyTextToClipboard, decodeSharedDoc} from '../utils/shareLink';
+import {loadThemeConfig} from '../utils/storage';
 import {MarkdownPreview} from './MarkdownPreview';
 
 interface SharedPreviewPageProps {
-  mode: 'share' | 'live';
-  encoded?: string;
-  liveTabId?: string;
+  encoded: string;
   onOpenInEditor: (title: string, content: string) => void;
   onBackToApp: () => void;
 }
 
-function findTabFromStorage(tabId: string): MarkdownTab | null {
-  try {
-    const tabs = loadTabs();
-    return tabs.find((t) => t.id === tabId) || null;
-  } catch {
-    return null;
-  }
-}
-
 export function SharedPreviewPage({
-  mode,
   encoded,
-  liveTabId,
   onOpenInEditor,
   onBackToApp,
 }: SharedPreviewPageProps) {
   const [themeConfig, setThemeConfig] = useState<ThemeConfig>(() => {
     const stored = loadThemeConfig();
-    if (mode === 'share' && encoded) {
-      const decoded = decodeSharedDoc(encoded);
-      if (decoded?.mode) {
-        return {
-          ...DEFAULT_THEME_CONFIG,
-          ...stored,
-          mode: decoded.mode,
-          presetId: decoded.mode === 'light' ? 'crisp-paper' : 'obsidian-ink',
-        };
-      }
+    const decoded = decodeSharedDoc(encoded);
+    if (decoded?.mode) {
+      return {
+        ...DEFAULT_THEME_CONFIG,
+        ...stored,
+        mode: decoded.mode,
+        presetId: decoded.mode === 'light' ? 'crisp-paper' : 'obsidian-ink',
+      };
     }
     return stored;
   });
 
   const plantUmlConfig = useMemo(() => loadPlantUmlConfig(), []);
 
-  const [docState, setDocState] = useState<{
-    title: string;
-    content: string;
-    updatedAt?: number;
-    error?: string;
-  }>(() => {
-    if (mode === 'share') {
-      const decoded = decodeSharedDoc(encoded || '');
-      if (!decoded) {
-        return {
-          title: 'Invalid Share Link',
-          content: '',
-          error:
-            'This shared preview link could not be decoded. It may have been truncated or corrupted.',
-        };
-      }
+  const docState = useMemo(() => {
+    const decoded = decodeSharedDoc(encoded || '');
+    if (!decoded) {
       return {
-        title: decoded.title,
-        content: decoded.content,
-        updatedAt: decoded.updatedAt,
-      };
-    }
-
-    const tab = liveTabId ? findTabFromStorage(liveTabId) : null;
-    if (!tab) {
-      return {
-        title: 'Live Preview Not Found',
+        title: 'Invalid Share Link',
         content: '',
+        updatedAt: undefined as number | undefined,
         error:
-          'This live preview tab was not found in this browser. Live preview links sync across tabs on the same browser; use a Static Share Link to share with other devices.',
+          'This shared preview link could not be decoded. It may have been truncated or corrupted.',
       };
     }
     return {
-      title: tab.title,
-      content: tab.content,
-      updatedAt: tab.updatedAt,
+      title: decoded.title,
+      content: decoded.content,
+      updatedAt: decoded.updatedAt,
+      error: undefined as string | undefined,
     };
-  });
+  }, [encoded]);
 
   const [copied, setCopied] = useState(false);
 
@@ -123,67 +83,6 @@ export function SharedPreviewPage({
     };
   }, [docState.title, docState.error]);
 
-  // Re-decode when hash changes in share mode
-  useEffect(() => {
-    if (mode !== 'share') return;
-    const decoded = decodeSharedDoc(encoded || '');
-    if (!decoded) {
-      setDocState({
-        title: 'Invalid Share Link',
-        content: '',
-        error:
-          'This shared preview link could not be decoded. It may have been truncated or corrupted.',
-      });
-      return;
-    }
-    setDocState({
-      title: decoded.title,
-      content: decoded.content,
-      updatedAt: decoded.updatedAt,
-    });
-  }, [mode, encoded]);
-
-  // Subscribe to live edits (BroadcastChannel + localStorage storage event) in live mode
-  useEffect(() => {
-    if (mode !== 'live' || !liveTabId) return;
-
-    let channel: BroadcastChannel | null = null;
-    if (typeof BroadcastChannel !== 'undefined') {
-      try {
-        channel = new BroadcastChannel(LIVE_CHANNEL_NAME);
-        channel.onmessage = (event: MessageEvent<LivePreviewMessage>) => {
-          const msg = event.data;
-          if (!msg || msg.type !== 'tab-update' || msg.tabId !== liveTabId) return;
-          setDocState({
-            title: msg.title,
-            content: msg.content,
-            updatedAt: msg.updatedAt,
-          });
-        };
-      } catch {
-        // Ignore if BroadcastChannel is unavailable
-      }
-    }
-
-    const onStorage = (event: StorageEvent) => {
-      if (event.key !== 'markdock:v3:tabs') return;
-      const tab = findTabFromStorage(liveTabId);
-      if (tab) {
-        setDocState({
-          title: tab.title,
-          content: tab.content,
-          updatedAt: tab.updatedAt,
-        });
-      }
-    };
-
-    window.addEventListener('storage', onStorage);
-    return () => {
-      window.removeEventListener('storage', onStorage);
-      channel?.close();
-    };
-  }, [mode, liveTabId]);
-
   const printHtml = useMemo(
     () => (docState.error ? '' : renderMarkdownToSafeHtml(docState.content, plantUmlConfig)),
     [docState.content, docState.error, plantUmlConfig]
@@ -191,10 +90,12 @@ export function SharedPreviewPage({
 
   const currentZoom = themeConfig.zoom || 100;
 
-  const handleCopyUrl = () => {
-    navigator.clipboard?.writeText(window.location.href).catch(() => {});
-    setCopied(true);
-    window.setTimeout(() => setCopied(false), 1600);
+  const handleCopyUrl = async () => {
+    const ok = await copyTextToClipboard(window.location.href);
+    if (ok) {
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1600);
+    }
   };
 
   const handleToggleTheme = () => {
@@ -224,13 +125,7 @@ export function SharedPreviewPage({
             <span className="truncate text-sm font-semibold text-primary">
               {docState.title}
             </span>
-            {!docState.error && mode === 'live' && (
-              <span className="hidden md:inline-flex items-center gap-1 rounded-md border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[11px] font-medium text-emerald-600 dark:text-emerald-400 shrink-0">
-                <Radio className="h-3 w-3" />
-                Live
-              </span>
-            )}
-            {!docState.error && mode === 'share' && (
+            {!docState.error && (
               <span className="hidden md:inline-flex items-center rounded-md border border-theme bg-elevated px-2 py-0.5 text-[11px] font-medium text-muted shrink-0">
                 Read-only Preview
               </span>

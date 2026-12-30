@@ -14,18 +14,8 @@ interface CompactPayload {
   u?: number;
 }
 
-export const LIVE_CHANNEL_NAME = 'markdock-live-preview';
 export const SHARE_HASH_PREFIX = '#share=';
-export const LIVE_QUERY_PARAM = 'live';
 export const SAFE_URL_LENGTH_WARN = 16000;
-
-export interface LivePreviewMessage {
-  type: 'tab-update';
-  tabId: string;
-  title: string;
-  content: string;
-  updatedAt: number;
-}
 
 function bytesToBase64Url(bytes: Uint8Array): string {
   let binary = '';
@@ -85,31 +75,52 @@ export function buildStaticShareUrl(payload: SharedDocPayload): string {
   return `${base}${SHARE_HASH_PREFIX}${encoded}`;
 }
 
-export function buildLivePreviewUrl(tabId: string): string {
-  const base = `${window.location.origin}${window.location.pathname}`;
-  return `${base}?${LIVE_QUERY_PARAM}=${encodeURIComponent(tabId)}`;
-}
-
-export function getShareRouteFromLocation():
-  | {kind: 'none'}
-  | {kind: 'share'; encoded: string}
-  | {kind: 'live'; tabId: string} {
+export function getShareHashFromLocation(): string | null {
   const hash = window.location.hash || '';
   if (hash.startsWith(SHARE_HASH_PREFIX)) {
     const encoded = hash.slice(SHARE_HASH_PREFIX.length);
-    if (encoded) return {kind: 'share', encoded};
+    return encoded ? encoded : null;
   }
-
-  const params = new URLSearchParams(window.location.search);
-  const liveId = params.get(LIVE_QUERY_PARAM);
-  if (liveId && liveId.trim()) {
-    return {kind: 'live', tabId: liveId.trim()};
-  }
-
-  return {kind: 'none'};
+  return null;
 }
 
 export function clearShareRouteFromLocation(): void {
   const cleanUrl = `${window.location.origin}${window.location.pathname}`;
   window.history.replaceState(null, '', cleanUrl);
+}
+
+/**
+ * Copies text reliably across HTTPS, HTTP, and iframe-restricted environments.
+ * Uses Async Clipboard API when allowed, then falls back to execCommand('copy').
+ */
+export async function copyTextToClipboard(text: string): Promise<boolean> {
+  if (!text) return false;
+
+  if (navigator.clipboard?.writeText && window.isSecureContext) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch {
+      // Fall through to legacy textarea copy (handles iframe permissions policy blocks)
+    }
+  }
+
+  try {
+    const textarea = document.createElement('textarea');
+    textarea.value = text;
+    textarea.setAttribute('readonly', '');
+    textarea.style.position = 'fixed';
+    textarea.style.top = '0';
+    textarea.style.left = '-9999px';
+    textarea.style.opacity = '0';
+    document.body.appendChild(textarea);
+    textarea.focus();
+    textarea.select();
+    textarea.setSelectionRange(0, text.length);
+    const ok = document.execCommand('copy');
+    document.body.removeChild(textarea);
+    return ok;
+  } catch {
+    return false;
+  }
 }
