@@ -156,7 +156,7 @@ async function fetchPlantUmlPng(
   const pngUrl = buildPlantUmlUrl(source, {...config, format: 'png'});
   if (!pngUrl) return null;
   try {
-    const res = await fetchWithTimeout(pngUrl);
+    const res = await fetchWithTimeout(pngUrl, 5000);
     if (!res.ok) return null;
     const buffer = await res.arrayBuffer();
     const data = new Uint8Array(buffer);
@@ -173,10 +173,13 @@ function triggerBlobDownload(blob: Blob, filename: string): void {
   const a = document.createElement('a');
   a.href = url;
   a.download = filename;
+  a.rel = 'noopener';
+  a.style.display = 'none';
   document.body.appendChild(a);
   a.click();
   document.body.removeChild(a);
-  URL.revokeObjectURL(url);
+  // Delay revoke so browsers/iframes never abort the async download prematurely
+  window.setTimeout(() => URL.revokeObjectURL(url), 2000);
 }
 
 /* =========================================================================
@@ -712,7 +715,9 @@ function inlineTokensToDocxChildren(
       case 'link': {
         const link = token as Tokens.Link;
         const safeHref = /^(https?:|mailto:|#)/i.test(link.href || '') ? link.href : '';
-        const linkRuns = inlineTokensToDocxChildren(link.tokens, fmt).map((c) => c);
+        const linkRuns = inlineTokensToDocxChildren(link.tokens, fmt).filter(
+          (c) => !(c instanceof ExternalHyperlink)
+        );
         if (safeHref) {
           children.push(
             new ExternalHyperlink({
@@ -722,7 +727,7 @@ function inlineTokensToDocxChildren(
                   ? (linkRuns as TextRun[])
                   : [
                       new TextRun({
-                        text: link.href,
+                        text: link.text || link.href,
                         color: '4F46E5',
                         underline: {},
                         size: fmt.sizeHalfPt,
@@ -841,12 +846,21 @@ function buildDocxCodeBlock(code: string, lang: string | undefined, sizeHalfPt: 
   return result;
 }
 
-function buildDocxTable(table: Tokens.Table, sizeHalfPt: number): Table {
+function buildDocxTable(
+  table: Tokens.Table,
+  sizeHalfPt: number,
+  contentWidthTwips: number
+): Table {
+  const colCount = Math.max(1, table.header.length);
+  const colWidthTwips = Math.max(800, Math.floor(contentWidthTwips / colCount));
+  const columnWidths = Array.from({length: colCount}, () => colWidthTwips);
+
   const headerRow = new TableRow({
     tableHeader: true,
     children: table.header.map(
       (cell) =>
         new TableCell({
+          width: {size: colWidthTwips, type: WidthType.DXA},
           shading: {type: ShadingType.CLEAR, color: 'auto', fill: 'EEF2F6'},
           margins: {top: 90, bottom: 90, left: 120, right: 120},
           borders: {
@@ -870,30 +884,34 @@ function buildDocxTable(table: Tokens.Table, sizeHalfPt: number): Table {
   const bodyRows = table.rows.map(
     (row) =>
       new TableRow({
-        children: row.map(
-          (cell) =>
-            new TableCell({
-              margins: {top: 80, bottom: 80, left: 120, right: 120},
-              borders: {
-                top: {style: BorderStyle.SINGLE, size: 4, color: 'E2E8F0'},
-                bottom: {style: BorderStyle.SINGLE, size: 4, color: 'E2E8F0'},
-                left: {style: BorderStyle.SINGLE, size: 4, color: 'E2E8F0'},
-                right: {style: BorderStyle.SINGLE, size: 4, color: 'E2E8F0'},
-              },
-              children: [
-                new Paragraph({
-                  children: inlineTokensToDocxChildren(cell.tokens, {
-                    sizeHalfPt: Math.max(14, Math.round(sizeHalfPt * 0.92)),
-                  }),
-                }),
-              ],
-            })
-        ),
+        children: Array.from({length: colCount}, (_, colIdx) => {
+          const cell = row[colIdx];
+          return new TableCell({
+            width: {size: colWidthTwips, type: WidthType.DXA},
+            margins: {top: 80, bottom: 80, left: 120, right: 120},
+            borders: {
+              top: {style: BorderStyle.SINGLE, size: 4, color: 'E2E8F0'},
+              bottom: {style: BorderStyle.SINGLE, size: 4, color: 'E2E8F0'},
+              left: {style: BorderStyle.SINGLE, size: 4, color: 'E2E8F0'},
+              right: {style: BorderStyle.SINGLE, size: 4, color: 'E2E8F0'},
+            },
+            children: [
+              new Paragraph({
+                children: cell
+                  ? inlineTokensToDocxChildren(cell.tokens, {
+                      sizeHalfPt: Math.max(14, Math.round(sizeHalfPt * 0.92)),
+                    })
+                  : [],
+              }),
+            ],
+          });
+        }),
       })
   );
 
   return new Table({
-    width: {size: 100, type: WidthType.PERCENTAGE},
+    width: {size: contentWidthTwips, type: WidthType.DXA},
+    columnWidths,
     rows: [headerRow, ...bodyRows],
   });
 }
@@ -972,14 +990,18 @@ export async function downloadDocxFile(
   const bodySize = halfPt(10.5);
 
   const isLandscape = options.orientation === 'landscape';
-  // Page dimensions in twips (1 inch = 1440 twips)
-  const pageWTwips =
-    options.paperSize === 'letter' ? (isLandscape ? 15840 : 12240) : isLandscape ? 16838 : 11906;
-  const pageHTwips =
-    options.paperSize === 'letter' ? (isLandscape ? 12240 : 15840) : isLandscape ? 11906 : 16838;
+  // docx v9 expects portrait width/height and swaps them automatically when orientation is LANDSCAPE
+  const basePageWTwips = options.paperSize === 'letter' ? 12240 : 11906;
+  const basePageHTwips = options.paperSize === 'letter' ? 15840 : 16838;
+  const effectivePageWTwips = isLandscape ? basePageHTwips : basePageWTwips;
+  const effectivePageHTwips = isLandscape ? basePageWTwips : basePageHTwips;
   const marginTwips = options.margin === 'compact' ? 567 : options.margin === 'wide' ? 1360 : 907;
-  const maxImageWidthPx = Math.max(280, Math.round(((pageWTwips - marginTwips * 2) / 1440) * 96));
-  const maxImageHeightPx = Math.max(320, Math.round(((pageHTwips - marginTwips * 2) / 1440) * 96 - 60));
+  const contentWidthTwips = Math.max(4000, effectivePageWTwips - marginTwips * 2);
+  const maxImageWidthPx = Math.max(280, Math.round((contentWidthTwips / 1440) * 96));
+  const maxImageHeightPx = Math.max(
+    320,
+    Math.round(((effectivePageHTwips - marginTwips * 2) / 1440) * 96 - 60)
+  );
 
   const tokens = marked.lexer(content || '');
   const children: Array<Paragraph | Table> = [];
@@ -1127,7 +1149,7 @@ export async function downloadDocxFile(
         break;
       }
       case 'table':
-        children.push(buildDocxTable(token as Tokens.Table, bodySize));
+        children.push(buildDocxTable(token as Tokens.Table, bodySize, contentWidthTwips));
         children.push(new Paragraph({spacing: {after: 120}, children: []}));
         break;
       case 'list':
@@ -1165,8 +1187,8 @@ export async function downloadDocxFile(
         properties: {
           page: {
             size: {
-              width: pageWTwips,
-              height: pageHTwips,
+              width: basePageWTwips,
+              height: basePageHTwips,
               orientation: isLandscape ? PageOrientation.LANDSCAPE : PageOrientation.PORTRAIT,
             },
             margin: {
@@ -1182,7 +1204,10 @@ export async function downloadDocxFile(
     ],
   });
 
-  const blob = await Packer.toBlob(doc);
+  const arrayBuffer = await Packer.toArrayBuffer(doc);
+  const blob = new Blob([arrayBuffer], {
+    type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  });
   triggerBlobDownload(blob, `${baseFileName(title)}.docx`);
   return {embeddedDiagrams, failedDiagrams};
 }

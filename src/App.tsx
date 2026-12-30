@@ -1474,8 +1474,11 @@ export default function App() {
               } else {
                 showToast('Formatted ODT document downloaded.');
               }
-            } catch {
-              showToast('Failed to export ODT document.', 'warn');
+            } catch (err) {
+              console.error('ODT export error:', err);
+              const msg = err instanceof Error ? err.message : 'Unknown error';
+              showToast(`Failed to export ODT: ${msg}`, 'warn');
+              return;
             }
           }
           setShowPdfModal(false);
@@ -1499,8 +1502,11 @@ export default function App() {
               } else {
                 showToast('Formatted Word (.docx) document downloaded.');
               }
-            } catch {
-              showToast('Failed to export DOCX document.', 'warn');
+            } catch (err) {
+              console.error('DOCX export error:', err);
+              const msg = err instanceof Error ? err.message : 'Unknown error';
+              showToast(`Failed to export DOCX: ${msg}`, 'warn');
+              return;
             }
           }
           setShowPdfModal(false);
