@@ -67,7 +67,7 @@ import {
   ensureMdExtension,
   readLocalTextFile,
 } from './utils/fileOps';
-import {downloadOdtFile, downloadXlsxFile} from './utils/exporters';
+import {downloadDocxFile, downloadOdtFile} from './utils/exporters';
 import {renderMarkdownToSafeHtml} from './utils/markdown';
 import {
   PlantUmlConfig,
@@ -1025,7 +1025,7 @@ export default function App() {
                   type="button"
                   onClick={() => setShowPdfModal(true)}
                   className="inline-flex items-center gap-1.5 rounded-md bg-accent px-3 py-1.5 text-xs font-medium text-white hover:bg-accent-hover transition-colors cursor-pointer whitespace-nowrap shrink-0"
-                  title="Export document as PDF, HTML, ODT, or XLSX (Ctrl+Shift+P)"
+                  title="Export document as PDF, HTML, ODT, or DOCX (Ctrl+Shift+P)"
                 >
                   <Printer className="h-3.5 w-3.5" />
                   Export
@@ -1458,21 +1458,49 @@ export default function App() {
         onDownloadOdt={async () => {
           if (activeTab) {
             try {
-              await downloadOdtFile(activeTab.title, activeTab.content, pdfOptions);
-              showToast('Formatted ODT document downloaded.');
+              const res = await downloadOdtFile(
+                activeTab.title,
+                activeTab.content,
+                pdfOptions,
+                plantUmlConfig
+              );
+              if (res.failedDiagrams > 0) {
+                showToast(
+                  `ODT downloaded (${res.embeddedDiagrams} SVG embedded, ${res.failedDiagrams} diagram could not be fetched—check CORS or server URL).`,
+                  'warn'
+                );
+              } else if (res.embeddedDiagrams > 0) {
+                showToast(`ODT downloaded with ${res.embeddedDiagrams} PlantUML SVG diagram(s).`);
+              } else {
+                showToast('Formatted ODT document downloaded.');
+              }
             } catch {
               showToast('Failed to export ODT document.', 'warn');
             }
           }
           setShowPdfModal(false);
         }}
-        onDownloadXlsx={() => {
+        onDownloadDocx={async () => {
           if (activeTab) {
             try {
-              downloadXlsxFile(activeTab.title, activeTab.content);
-              showToast('Excel XLSX workbook downloaded.');
+              const res = await downloadDocxFile(
+                activeTab.title,
+                activeTab.content,
+                pdfOptions,
+                plantUmlConfig
+              );
+              if (res.failedDiagrams > 0) {
+                showToast(
+                  `DOCX downloaded (${res.embeddedDiagrams} diagram embedded, ${res.failedDiagrams} could not be fetched—check CORS or server URL).`,
+                  'warn'
+                );
+              } else if (res.embeddedDiagrams > 0) {
+                showToast(`DOCX downloaded with ${res.embeddedDiagrams} PlantUML diagram(s).`);
+              } else {
+                showToast('Formatted Word (.docx) document downloaded.');
+              }
             } catch {
-              showToast('Failed to export XLSX workbook.', 'warn');
+              showToast('Failed to export DOCX document.', 'warn');
             }
           }
           setShowPdfModal(false);

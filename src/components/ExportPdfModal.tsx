@@ -1,13 +1,15 @@
 import {
   FileCode2,
-  FileSpreadsheet,
   FileText,
+  FileType2,
+  Loader2,
   Minus,
   Plus,
   Printer,
   RotateCcw,
   X,
 } from 'lucide-react';
+import {useState} from 'react';
 import {PdfExportOptions} from '../types/workspace';
 
 interface ExportPdfModalProps {
@@ -17,8 +19,8 @@ interface ExportPdfModalProps {
   onChange: (next: PdfExportOptions) => void;
   onPrintPdf: () => void;
   onDownloadHtml: () => void;
-  onDownloadOdt: () => void;
-  onDownloadXlsx: () => void;
+  onDownloadOdt: () => Promise<void> | void;
+  onDownloadDocx: () => Promise<void> | void;
   onClose: () => void;
 }
 
@@ -32,10 +34,20 @@ export function ExportPdfModal({
   onPrintPdf,
   onDownloadHtml,
   onDownloadOdt,
-  onDownloadXlsx,
+  onDownloadDocx,
   onClose,
 }: ExportPdfModalProps) {
+  const [busyFormat, setBusyFormat] = useState<'odt' | 'docx' | null>(null);
   if (!open) return null;
+
+  const runAsyncExport = async (format: 'odt' | 'docx', fn: () => Promise<void> | void) => {
+    setBusyFormat(format);
+    try {
+      await fn();
+    } finally {
+      setBusyFormat(null);
+    }
+  };
 
   const update = <K extends keyof PdfExportOptions>(key: K, value: PdfExportOptions[K]) => {
     onChange({...options, [key]: value});
@@ -72,7 +84,7 @@ export function ExportPdfModal({
 
         <div className="space-y-4 p-5">
           <p className="rounded-md border border-theme-subtle bg-canvas p-3 text-xs leading-relaxed text-secondary">
-            Export completely offline as crisp vector <strong>PDF</strong>, standalone <strong>HTML</strong>, formatted <strong>ODT</strong> (LibreOffice / Word), or structured <strong>XLSX</strong> spreadsheet (each Markdown table becomes its own worksheet).
+            Export as crisp vector <strong>PDF</strong>, standalone <strong>HTML</strong>, formatted <strong>ODT</strong> (with embedded PlantUML SVG), or Microsoft Word <strong>DOCX</strong> (with embedded PlantUML PNG).
           </p>
 
           <div className="grid grid-cols-2 gap-3">
@@ -185,7 +197,7 @@ export function ExportPdfModal({
           <div className="rounded-md border border-theme bg-canvas p-3 space-y-2.5">
             <div className="flex items-center justify-between gap-2">
               <span className="text-xs font-medium text-secondary">
-                Render Zoom / Scale (PDF, HTML, ODT)
+                Render Zoom / Scale (PDF, HTML, ODT, DOCX)
               </span>
               <span className="font-mono text-xs font-semibold tabular-nums text-primary">
                 {currentScale}%
@@ -301,21 +313,31 @@ export function ExportPdfModal({
             </button>
             <button
               type="button"
-              onClick={onDownloadOdt}
-              className="inline-flex items-center gap-1.5 rounded-md border border-theme bg-canvas px-2.5 py-1.5 text-xs font-medium text-secondary hover:bg-elevated hover:text-primary transition-colors cursor-pointer whitespace-nowrap"
-              title="Export OpenDocument Text (.odt) for LibreOffice / Word"
+              disabled={busyFormat !== null}
+              onClick={() => runAsyncExport('odt', onDownloadOdt)}
+              className="inline-flex items-center gap-1.5 rounded-md border border-theme bg-canvas px-2.5 py-1.5 text-xs font-medium text-secondary hover:bg-elevated hover:text-primary disabled:opacity-50 transition-colors cursor-pointer whitespace-nowrap"
+              title="Export OpenDocument Text (.odt) with embedded PlantUML SVG"
             >
-              <FileText className="h-3.5 w-3.5" />
+              {busyFormat === 'odt' ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <FileText className="h-3.5 w-3.5" />
+              )}
               ODT
             </button>
             <button
               type="button"
-              onClick={onDownloadXlsx}
-              className="inline-flex items-center gap-1.5 rounded-md border border-theme bg-canvas px-2.5 py-1.5 text-xs font-medium text-secondary hover:bg-elevated hover:text-primary transition-colors cursor-pointer whitespace-nowrap"
-              title="Export Excel workbook (.xlsx)"
+              disabled={busyFormat !== null}
+              onClick={() => runAsyncExport('docx', onDownloadDocx)}
+              className="inline-flex items-center gap-1.5 rounded-md border border-theme bg-canvas px-2.5 py-1.5 text-xs font-medium text-secondary hover:bg-elevated hover:text-primary disabled:opacity-50 transition-colors cursor-pointer whitespace-nowrap"
+              title="Export Microsoft Word (.docx) document"
             >
-              <FileSpreadsheet className="h-3.5 w-3.5" />
-              XLSX
+              {busyFormat === 'docx' ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <FileType2 className="h-3.5 w-3.5" />
+              )}
+              DOCX
             </button>
           </div>
 

@@ -1,10 +1,38 @@
+import {
+  AlignmentType,
+  BorderStyle,
+  Document,
+  ExternalHyperlink,
+  HeadingLevel,
+  ImageRun,
+  Packer,
+  PageOrientation,
+  Paragraph,
+  ParagraphChild,
+  ShadingType,
+  Table,
+  TableCell,
+  TableRow,
+  TextRun,
+  WidthType,
+} from 'docx';
 import JSZip from 'jszip';
 import {Token, Tokens, marked} from 'marked';
-import * as XLSX from 'xlsx';
 import {PdfExportOptions} from '../types/workspace';
+import {PlantUmlConfig, buildPlantUmlUrl} from './plantuml';
+
+export interface ExportResult {
+  embeddedDiagrams: number;
+  failedDiagrams: number;
+}
 
 function baseFileName(title: string): string {
   return title.replace(/\.(md|markdown|txt|mdx)$/i, '').trim() || 'document';
+}
+
+function isPlantUmlLang(lang?: string): boolean {
+  const normalized = (lang || '').trim().toLowerCase();
+  return normalized === 'plantuml' || normalized === 'puml';
 }
 
 function escapeXml(value: string): string {
@@ -17,7 +45,6 @@ function escapeXml(value: string): string {
 }
 
 function escapeXmlPreservingWhitespace(text: string): string {
-  // Convert runs of multiple spaces and tabs into ODF-compliant tags
   return text
     .split('\t')
     .map((segment) =>
@@ -28,34 +55,133 @@ function escapeXmlPreservingWhitespace(text: string): string {
     .join('<text:tab/>');
 }
 
-function inlineTokensToPlainText(tokens?: Token[]): string {
-  if (!tokens || tokens.length === 0) return '';
-  return tokens
-    .map((token) => {
-      switch (token.type) {
-        case 'text': {
-          const t = token as Tokens.Text;
-          return t.tokens ? inlineTokensToPlainText(t.tokens) : t.text;
-        }
-        case 'strong':
-        case 'em':
-        case 'del':
-        case 'link':
-          return inlineTokensToPlainText((token as Tokens.Strong).tokens);
-        case 'codespan':
-          return (token as Tokens.Codespan).text;
-        case 'image':
-          return (token as Tokens.Image).text || '';
-        case 'br':
-          return ' ';
-        case 'escape':
-          return (token as Tokens.Escape).text;
-        default:
-          return (token as {text?: string; raw?: string}).text || token.raw || '';
-      }
-    })
-    .join('');
+function parseLengthPx(raw: string | undefined): number | null {
+  if (!raw) return null;
+  const match = raw.trim().match(/^([0-9]+(?:\.[0-9]+)?)\s*(px|pt|mm|cm|in|em)?$/i);
+  if (!match) return null;
+  const value = parseFloat(match[1]);
+  if (!Number.isFinite(value) || value <= 0) return null;
+  const unit = (match[2] || 'px').toLowerCase();
+  switch (unit) {
+    case 'pt':
+      return value * (96 / 72);
+    case 'in':
+      return value * 96;
+    case 'cm':
+      return value * (96 / 2.54);
+    case 'mm':
+      return value * (96 / 25.4);
+    case 'em':
+      return value * 16;
+    default:
+      return value;
+  }
 }
+
+function parseSvgDimensions(svgText: string): {widthPx: number; heightPx: number} {
+  const tagMatch = svgText.match(/<svg\b[^>]*>/i);
+  if (tagMatch) {
+    const tag = tagMatch[0];
+    const wMatch = tag.match(/\bwidth\s*=\s*["']([^"']+)["']/i);
+    const hMatch = tag.match(/\bheight\s*=\s*["']([^"']+)["']/i);
+    const wPx = parseLengthPx(wMatch?.[1]);
+    const hPx = parseLengthPx(hMatch?.[1]);
+    if (wPx && hPx) {
+      return {widthPx: wPx, heightPx: hPx};
+    }
+    const vbMatch = tag.match(/\bviewBox\s*=\s*["']([^"']+)["']/i);
+    if (vbMatch) {
+      const parts = vbMatch[1]
+        .trim()
+        .split(/[\s,]+/)
+        .map(Number);
+      if (parts.length === 4 && parts[2] > 0 && parts[3] > 0) {
+        return {widthPx: parts[2], heightPx: parts[3]};
+      }
+    }
+  }
+  return {widthPx: 640, heightPx: 360};
+}
+
+async function fetchWithTimeout(url: string, timeoutMs = 8000): Promise<Response> {
+  const controller = new AbortController();
+  const timer = window.setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, {signal: controller.signal, credentials: 'omit'});
+  } finally {
+    window.clearTimeout(timer);
+  }
+}
+
+async function fetchPlantUmlSvg(
+  source: string,
+  config?: PlantUmlConfig
+): Promise<{svgText: string; widthPx: number; heightPx: number} | null> {
+  if (!config?.enabled) return null;
+  const svgUrl = buildPlantUmlUrl(source, {...config, format: 'svg'});
+  if (!svgUrl) return null;
+  try {
+    const res = await fetchWithTimeout(svgUrl);
+    if (!res.ok) return null;
+    const svgText = await res.text();
+    if (!/<svg\b/i.test(svgText)) return null;
+    // Strip any accidental XML scripts before embedding inside ODT
+    const cleaned = svgText.replace(/<script\b[\s\S]*?<\/script>/gi, '');
+    const {widthPx, heightPx} = parseSvgDimensions(cleaned);
+    return {svgText: cleaned, widthPx, heightPx};
+  } catch {
+    return null;
+  }
+}
+
+function getPngDimensions(bytes: Uint8Array): {widthPx: number; heightPx: number} | null {
+  // PNG IHDR chunk holds big-endian width (bytes 16..19) and height (bytes 20..23)
+  if (bytes.length < 24) return null;
+  const isPng = bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47;
+  if (!isPng) return null;
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const widthPx = view.getUint32(16, false);
+  const heightPx = view.getUint32(20, false);
+  if (widthPx > 0 && heightPx > 0) {
+    return {widthPx, heightPx};
+  }
+  return null;
+}
+
+async function fetchPlantUmlPng(
+  source: string,
+  config?: PlantUmlConfig
+): Promise<{data: Uint8Array; widthPx: number; heightPx: number} | null> {
+  if (!config?.enabled) return null;
+  const pngUrl = buildPlantUmlUrl(source, {...config, format: 'png'});
+  if (!pngUrl) return null;
+  try {
+    const res = await fetchWithTimeout(pngUrl);
+    if (!res.ok) return null;
+    const buffer = await res.arrayBuffer();
+    const data = new Uint8Array(buffer);
+    const dims = getPngDimensions(data);
+    if (!dims) return null;
+    return {data, ...dims};
+  } catch {
+    return null;
+  }
+}
+
+function triggerBlobDownload(blob: Blob, filename: string): void {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+}
+
+/* =========================================================================
+   ODT Exporter (OpenDocument Text with Embedded Vector PlantUML SVGs)
+   ========================================================================= */
 
 function inlineTokensToOdtXml(tokens?: Token[]): string {
   if (!tokens || tokens.length === 0) return '';
@@ -121,10 +247,11 @@ function renderOdtCodeBlock(code: string, lang?: string): string {
   return `${headerXml}<text:p text:style-name="CodeBlock">${bodyLines}</text:p>`;
 }
 
-function renderOdtTable(table: Tokens.Table, tableIndex: number, tableWidthCm: number): {
-  xml: string;
-  autoStyle: string;
-} {
+function renderOdtTable(
+  table: Tokens.Table,
+  tableIndex: number,
+  tableWidthCm: number
+): {xml: string; autoStyle: string} {
   const colCount = Math.max(1, table.header.length);
   const colWidth = (tableWidthCm / colCount).toFixed(2);
   const tableName = `MdTable${tableIndex}`;
@@ -200,82 +327,126 @@ function renderOdtList(list: Tokens.List, level = 0): string {
 }
 
 /**
- * Exports Markdown as a neatly formatted OpenDocument Text (.odt) file.
- * Runs 100% locally in the browser using JSZip.
+ * Exports Markdown as a formatted OpenDocument Text (.odt) file.
+ * When PlantUML is enabled, fenced plantuml/puml blocks are fetched as SVG
+ * and embedded directly as vector graphics inside Pictures/plantuml-N.svg.
  */
 export async function downloadOdtFile(
   title: string,
   content: string,
-  options: PdfExportOptions
-): Promise<void> {
+  options: PdfExportOptions,
+  plantUmlConfig?: PlantUmlConfig
+): Promise<ExportResult> {
   const scaleFactor = Math.min(1.5, Math.max(0.5, (options.scale || 100) / 100));
   const pt = (size: number) => `${(size * scaleFactor).toFixed(1)}pt`;
 
   const isLandscape = options.orientation === 'landscape';
-  const pageW = options.paperSize === 'letter' ? (isLandscape ? 27.94 : 21.59) : isLandscape ? 29.7 : 21.0;
-  const pageH = options.paperSize === 'letter' ? (isLandscape ? 21.59 : 27.94) : isLandscape ? 21.0 : 29.7;
+  const pageW =
+    options.paperSize === 'letter' ? (isLandscape ? 27.94 : 21.59) : isLandscape ? 29.7 : 21.0;
+  const pageH =
+    options.paperSize === 'letter' ? (isLandscape ? 21.59 : 27.94) : isLandscape ? 21.0 : 29.7;
   const marginCm = options.margin === 'compact' ? 1.0 : options.margin === 'wide' ? 2.4 : 1.6;
   const contentWidthCm = Math.max(8, pageW - marginCm * 2);
+  const contentHeightCm = Math.max(10, pageH - marginCm * 2 - 1.2);
 
   const tokens = marked.lexer(content || '');
   const tableStyles: string[] = [];
+  const pictureEntries: Array<{path: string; svgText: string}> = [];
   let tableCounter = 0;
+  let embeddedDiagrams = 0;
+  let failedDiagrams = 0;
 
-  const renderBlockTokens = (blockTokens: Token[]): string => {
-    return blockTokens
-      .map((token) => {
-        switch (token.type) {
-          case 'heading': {
-            const h = token as Tokens.Heading;
-            const depth = Math.min(4, Math.max(1, h.depth));
-            return `<text:h text:style-name="H${depth}" text:outline-level="${depth}">${inlineTokensToOdtXml(h.tokens)}</text:h>`;
-          }
-          case 'paragraph': {
-            const p = token as Tokens.Paragraph;
-            return `<text:p text:style-name="BodyText">${inlineTokensToOdtXml(p.tokens)}</text:p>`;
-          }
-          case 'code': {
-            const c = token as Tokens.Code;
-            return renderOdtCodeBlock(c.text, c.lang);
-          }
-          case 'blockquote': {
-            const b = token as Tokens.Blockquote;
-            const innerText = b.tokens
-              .map((bt) => {
-                if (bt.type === 'paragraph') {
-                  return inlineTokensToOdtXml((bt as Tokens.Paragraph).tokens);
-                }
-                return escapeXml(bt.raw.trim());
-              })
-              .filter(Boolean)
-              .join('<text:line-break/>');
-            return `<text:p text:style-name="BlockQuote">${innerText}</text:p>`;
-          }
-          case 'table': {
-            tableCounter += 1;
-            const {xml, autoStyle} = renderOdtTable(
-              token as Tokens.Table,
-              tableCounter,
-              contentWidthCm
+  const parts: string[] = [];
+  for (const token of tokens) {
+    switch (token.type) {
+      case 'heading': {
+        const h = token as Tokens.Heading;
+        const depth = Math.min(4, Math.max(1, h.depth));
+        parts.push(
+          `<text:h text:style-name="H${depth}" text:outline-level="${depth}">${inlineTokensToOdtXml(h.tokens)}</text:h>`
+        );
+        break;
+      }
+      case 'paragraph': {
+        const p = token as Tokens.Paragraph;
+        parts.push(`<text:p text:style-name="BodyText">${inlineTokensToOdtXml(p.tokens)}</text:p>`);
+        break;
+      }
+      case 'code': {
+        const c = token as Tokens.Code;
+        if (isPlantUmlLang(c.lang) && plantUmlConfig?.enabled) {
+          const svg = await fetchPlantUmlSvg(c.text, plantUmlConfig);
+          if (svg) {
+            embeddedDiagrams += 1;
+            const picPath = `Pictures/plantuml-${embeddedDiagrams}.svg`;
+            pictureEntries.push({path: picPath, svgText: svg.svgText});
+
+            // Convert SVG pixels (96 dpi) to cm and fit cleanly inside page bounds
+            let wCm = (svg.widthPx * 2.54) / 96 * scaleFactor;
+            let hCm = (svg.heightPx * 2.54) / 96 * scaleFactor;
+            if (options.fitToPage || wCm > contentWidthCm) {
+              const ratio = Math.min(1, contentWidthCm / wCm);
+              wCm *= ratio;
+              hCm *= ratio;
+            }
+            if (hCm > contentHeightCm) {
+              const ratio = contentHeightCm / hCm;
+              wCm *= ratio;
+              hCm *= ratio;
+            }
+
+            parts.push(
+              `<text:p text:style-name="DiagramParagraph"><draw:frame draw:style-name="DiagramFrame" draw:name="PlantUML-${embeddedDiagrams}" text:anchor-type="as-char" svg:width="${wCm.toFixed(2)}cm" svg:height="${hCm.toFixed(2)}cm"><draw:image xlink:href="${picPath}" xlink:type="simple" xlink:show="embed" xlink:actuate="onLoad" draw:mime-type="image/svg+xml"/></draw:frame></text:p>`
             );
-            tableStyles.push(autoStyle);
-            return xml;
+            break;
           }
-          case 'list':
-            return renderOdtList(token as Tokens.List, 0);
-          case 'hr':
-            return `<text:p text:style-name="HorizontalRule"/>`;
-          case 'space':
-            return '';
-          default: {
-            const raw = (token as {raw?: string}).raw?.trim();
-            if (!raw) return '';
-            return `<text:p text:style-name="BodyText">${escapeXml(raw)}</text:p>`;
-          }
+          failedDiagrams += 1;
         }
-      })
-      .join('');
-  };
+        parts.push(renderOdtCodeBlock(c.text, c.lang));
+        break;
+      }
+      case 'blockquote': {
+        const b = token as Tokens.Blockquote;
+        const innerText = b.tokens
+          .map((bt) => {
+            if (bt.type === 'paragraph') {
+              return inlineTokensToOdtXml((bt as Tokens.Paragraph).tokens);
+            }
+            return escapeXml(bt.raw.trim());
+          })
+          .filter(Boolean)
+          .join('<text:line-break/>');
+        parts.push(`<text:p text:style-name="BlockQuote">${innerText}</text:p>`);
+        break;
+      }
+      case 'table': {
+        tableCounter += 1;
+        const {xml, autoStyle} = renderOdtTable(
+          token as Tokens.Table,
+          tableCounter,
+          contentWidthCm
+        );
+        tableStyles.push(autoStyle);
+        parts.push(xml);
+        break;
+      }
+      case 'list':
+        parts.push(renderOdtList(token as Tokens.List, 0));
+        break;
+      case 'hr':
+        parts.push(`<text:p text:style-name="HorizontalRule"/>`);
+        break;
+      case 'space':
+        break;
+      default: {
+        const raw = (token as {raw?: string}).raw?.trim();
+        if (raw) {
+          parts.push(`<text:p text:style-name="BodyText">${escapeXml(raw)}</text:p>`);
+        }
+        break;
+      }
+    }
+  }
 
   const docHeaderXml = options.includeHeader
     ? `<text:p text:style-name="DocMeta">${escapeXml(title)} — ${escapeXml(
@@ -283,13 +454,21 @@ export async function downloadOdtFile(
       )}</text:p>`
     : '';
 
-  const bodyXml = docHeaderXml + renderBlockTokens(tokens);
+  const bodyXml = docHeaderXml + parts.join('');
+
+  const pictureManifest = pictureEntries
+    .map(
+      (p) =>
+        `  <manifest:file-entry manifest:full-path="${p.path}" manifest:media-type="image/svg+xml"/>`
+    )
+    .join('\n');
 
   const manifestXml = `<?xml version="1.0" encoding="UTF-8"?>
 <manifest:manifest xmlns:manifest="urn:oasis:names:tc:opendocument:xmlns:manifest:1.0" manifest:version="1.2">
   <manifest:file-entry manifest:full-path="/" manifest:version="1.2" manifest:media-type="application/vnd.oasis.opendocument.text"/>
   <manifest:file-entry manifest:full-path="content.xml" manifest:media-type="text/xml"/>
   <manifest:file-entry manifest:full-path="styles.xml" manifest:media-type="text/xml"/>
+${pictureManifest}
 </manifest:manifest>`;
 
   const stylesXml = `<?xml version="1.0" encoding="UTF-8"?>
@@ -343,6 +522,8 @@ export async function downloadOdtFile(
   xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0"
   xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0"
   xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0"
+  xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0"
+  xmlns:svg="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0"
   xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0"
   xmlns:xlink="http://www.w3.org/1999/xlink"
   office:version="1.2">
@@ -358,6 +539,12 @@ export async function downloadOdtFile(
     <style:style style:name="BodyText" style:family="paragraph">
       <style:paragraph-properties fo:margin-top="0cm" fo:margin-bottom="0.24cm" fo:line-height="140%"/>
       <style:text-properties style:font-name="Liberation Sans" fo:font-size="${pt(10.5)}" fo:color="#1f2937"/>
+    </style:style>
+    <style:style style:name="DiagramParagraph" style:family="paragraph">
+      <style:paragraph-properties fo:text-align="center" fo:margin-top="0.25cm" fo:margin-bottom="0.3cm" fo:padding="0.15cm" fo:background-color="#ffffff" fo:border="0.5pt solid #e2e8f0"/>
+    </style:style>
+    <style:style style:name="DiagramFrame" style:family="graphic">
+      <style:graphic-properties style:run-through="foreground" style:wrap="none" style:horizontal-pos="center" style:horizontal-rel="paragraph"/>
     </style:style>
     <style:style style:name="H1" style:family="paragraph">
       <style:paragraph-properties fo:margin-top="0.4cm" fo:margin-bottom="0.22cm" fo:padding-bottom="0.1cm" fo:border-bottom="1pt solid #cbd5e1" fo:keep-with-next="always"/>
@@ -435,143 +622,567 @@ export async function downloadOdtFile(
 </office:document-content>`;
 
   const zip = new JSZip();
-  // ODF spec requires mimetype to be the first entry and stored uncompressed
   zip.file('mimetype', 'application/vnd.oasis.opendocument.text', {compression: 'STORE'});
   zip.file('META-INF/manifest.xml', manifestXml);
   zip.file('styles.xml', stylesXml);
   zip.file('content.xml', contentXml);
+  for (const pic of pictureEntries) {
+    zip.file(pic.path, pic.svgText);
+  }
 
   const blob = await zip.generateAsync({
     type: 'blob',
     mimeType: 'application/vnd.oasis.opendocument.text',
   });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = `${baseFileName(title)}.odt`;
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
-  URL.revokeObjectURL(url);
+  triggerBlobDownload(blob, `${baseFileName(title)}.odt`);
+  return {embeddedDiagrams, failedDiagrams};
 }
 
-function sanitizeSheetName(raw: string, usedNames: Set<string>): string {
-  const cleaned = raw.replace(/[\\/?*[\]:]/g, ' ').trim().slice(0, 28) || 'Sheet';
-  let name = cleaned;
-  let suffix = 2;
-  while (usedNames.has(name.toLowerCase())) {
-    name = `${cleaned.slice(0, 25)} ${suffix}`;
-    suffix += 1;
-  }
-  usedNames.add(name.toLowerCase());
-  return name;
+/* =========================================================================
+   DOCX Exporter (Microsoft Word OpenXML with Embedded PlantUML PNGs)
+   ========================================================================= */
+
+interface RunFormatting {
+  bold?: boolean;
+  italics?: boolean;
+  strike?: boolean;
+  sizeHalfPt: number;
 }
 
-function autoFitColumns(rows: string[][], maxWidth = 72): XLSX.ColInfo[] {
-  const widths: number[] = [];
-  for (const row of rows) {
-    row.forEach((cell, colIdx) => {
-      const lines = String(cell ?? '').split('\n');
-      const longest = lines.reduce((m, line) => Math.max(m, line.length), 0);
-      widths[colIdx] = Math.max(widths[colIdx] || 10, Math.min(maxWidth, longest + 3));
-    });
+function inlineTokensToDocxChildren(
+  tokens: Token[] | undefined,
+  fmt: RunFormatting
+): ParagraphChild[] {
+  if (!tokens || tokens.length === 0) return [];
+  const children: ParagraphChild[] = [];
+
+  for (const token of tokens) {
+    switch (token.type) {
+      case 'text': {
+        const t = token as Tokens.Text;
+        if (t.tokens && t.tokens.length > 0) {
+          children.push(...inlineTokensToDocxChildren(t.tokens, fmt));
+        } else {
+          const lines = t.text.split('\n');
+          lines.forEach((line, idx) => {
+            if (idx > 0) children.push(new TextRun({break: 1}));
+            if (line) {
+              children.push(
+                new TextRun({
+                  text: line,
+                  bold: fmt.bold,
+                  italics: fmt.italics,
+                  strike: fmt.strike,
+                  size: fmt.sizeHalfPt,
+                  font: 'Calibri',
+                  color: '1F2937',
+                })
+              );
+            }
+          });
+        }
+        break;
+      }
+      case 'strong':
+        children.push(
+          ...inlineTokensToDocxChildren((token as Tokens.Strong).tokens, {...fmt, bold: true})
+        );
+        break;
+      case 'em':
+        children.push(
+          ...inlineTokensToDocxChildren((token as Tokens.Em).tokens, {...fmt, italics: true})
+        );
+        break;
+      case 'del':
+        children.push(
+          ...inlineTokensToDocxChildren((token as Tokens.Del).tokens, {...fmt, strike: true})
+        );
+        break;
+      case 'codespan':
+        children.push(
+          new TextRun({
+            text: (token as Tokens.Codespan).text,
+            font: 'Consolas',
+            size: Math.max(12, Math.round(fmt.sizeHalfPt * 0.9)),
+            color: '0F172A',
+            shading: {type: ShadingType.CLEAR, color: 'auto', fill: 'F1F5F9'},
+          })
+        );
+        break;
+      case 'link': {
+        const link = token as Tokens.Link;
+        const safeHref = /^(https?:|mailto:|#)/i.test(link.href || '') ? link.href : '';
+        const linkRuns = inlineTokensToDocxChildren(link.tokens, fmt).map((c) => c);
+        if (safeHref) {
+          children.push(
+            new ExternalHyperlink({
+              link: safeHref,
+              children:
+                linkRuns.length > 0
+                  ? (linkRuns as TextRun[])
+                  : [
+                      new TextRun({
+                        text: link.href,
+                        color: '4F46E5',
+                        underline: {},
+                        size: fmt.sizeHalfPt,
+                        font: 'Calibri',
+                      }),
+                    ],
+            })
+          );
+        } else {
+          children.push(...linkRuns);
+        }
+        break;
+      }
+      case 'image': {
+        const img = token as Tokens.Image;
+        children.push(
+          new TextRun({
+            text: `[Image: ${img.text || img.href || 'image'}]`,
+            italics: true,
+            size: fmt.sizeHalfPt,
+            color: '64748B',
+          })
+        );
+        break;
+      }
+      case 'br':
+        children.push(new TextRun({break: 1}));
+        break;
+      case 'escape':
+        children.push(
+          new TextRun({
+            text: (token as Tokens.Escape).text,
+            bold: fmt.bold,
+            italics: fmt.italics,
+            size: fmt.sizeHalfPt,
+            font: 'Calibri',
+          })
+        );
+        break;
+      default: {
+        const raw = (token as {text?: string; raw?: string}).text ?? token.raw ?? '';
+        if (raw) {
+          children.push(
+            new TextRun({
+              text: raw,
+              bold: fmt.bold,
+              italics: fmt.italics,
+              size: fmt.sizeHalfPt,
+              font: 'Calibri',
+            })
+          );
+        }
+        break;
+      }
+    }
   }
-  return widths.map((wch) => ({wch}));
+
+  return children;
+}
+
+function buildDocxCodeBlock(code: string, lang: string | undefined, sizeHalfPt: number): Paragraph[] {
+  const result: Paragraph[] = [];
+  if (lang) {
+    result.push(
+      new Paragraph({
+        spacing: {before: 140, after: 0},
+        shading: {type: ShadingType.CLEAR, color: 'auto', fill: 'E2E8F0'},
+        border: {
+          top: {style: BorderStyle.SINGLE, size: 4, color: 'CBD5E1'},
+          left: {style: BorderStyle.SINGLE, size: 4, color: 'CBD5E1'},
+          right: {style: BorderStyle.SINGLE, size: 4, color: 'CBD5E1'},
+        },
+        indent: {left: 80, right: 80},
+        children: [
+          new TextRun({
+            text: lang.toUpperCase(),
+            font: 'Consolas',
+            size: Math.max(12, Math.round(sizeHalfPt * 0.78)),
+            bold: true,
+            color: '475569',
+          }),
+        ],
+      })
+    );
+  }
+
+  const lines = code.replace(/\r\n/g, '\n').split('\n');
+  const runs: TextRun[] = [];
+  lines.forEach((line, idx) => {
+    if (idx > 0) runs.push(new TextRun({break: 1}));
+    runs.push(
+      new TextRun({
+        text: line || ' ',
+        font: 'Consolas',
+        size: Math.max(12, Math.round(sizeHalfPt * 0.85)),
+        color: '1E293B',
+      })
+    );
+  });
+
+  result.push(
+    new Paragraph({
+      spacing: {before: lang ? 0 : 140, after: 160, line: 276},
+      shading: {type: ShadingType.CLEAR, color: 'auto', fill: 'F4F6F9'},
+      border: {
+        top: {style: BorderStyle.SINGLE, size: 4, color: 'CBD5E1'},
+        bottom: {style: BorderStyle.SINGLE, size: 4, color: 'CBD5E1'},
+        left: {style: BorderStyle.SINGLE, size: 4, color: 'CBD5E1'},
+        right: {style: BorderStyle.SINGLE, size: 4, color: 'CBD5E1'},
+      },
+      indent: {left: 80, right: 80},
+      children: runs,
+    })
+  );
+
+  return result;
+}
+
+function buildDocxTable(table: Tokens.Table, sizeHalfPt: number): Table {
+  const headerRow = new TableRow({
+    tableHeader: true,
+    children: table.header.map(
+      (cell) =>
+        new TableCell({
+          shading: {type: ShadingType.CLEAR, color: 'auto', fill: 'EEF2F6'},
+          margins: {top: 90, bottom: 90, left: 120, right: 120},
+          borders: {
+            top: {style: BorderStyle.SINGLE, size: 4, color: 'CBD5E1'},
+            bottom: {style: BorderStyle.SINGLE, size: 6, color: '94A3B8'},
+            left: {style: BorderStyle.SINGLE, size: 4, color: 'CBD5E1'},
+            right: {style: BorderStyle.SINGLE, size: 4, color: 'CBD5E1'},
+          },
+          children: [
+            new Paragraph({
+              children: inlineTokensToDocxChildren(cell.tokens, {
+                bold: true,
+                sizeHalfPt: Math.max(14, Math.round(sizeHalfPt * 0.92)),
+              }),
+            }),
+          ],
+        })
+    ),
+  });
+
+  const bodyRows = table.rows.map(
+    (row) =>
+      new TableRow({
+        children: row.map(
+          (cell) =>
+            new TableCell({
+              margins: {top: 80, bottom: 80, left: 120, right: 120},
+              borders: {
+                top: {style: BorderStyle.SINGLE, size: 4, color: 'E2E8F0'},
+                bottom: {style: BorderStyle.SINGLE, size: 4, color: 'E2E8F0'},
+                left: {style: BorderStyle.SINGLE, size: 4, color: 'E2E8F0'},
+                right: {style: BorderStyle.SINGLE, size: 4, color: 'E2E8F0'},
+              },
+              children: [
+                new Paragraph({
+                  children: inlineTokensToDocxChildren(cell.tokens, {
+                    sizeHalfPt: Math.max(14, Math.round(sizeHalfPt * 0.92)),
+                  }),
+                }),
+              ],
+            })
+        ),
+      })
+  );
+
+  return new Table({
+    width: {size: 100, type: WidthType.PERCENTAGE},
+    rows: [headerRow, ...bodyRows],
+  });
+}
+
+function buildDocxList(list: Tokens.List, sizeHalfPt: number, level = 0): Paragraph[] {
+  const out: Paragraph[] = [];
+  list.items.forEach((item, idx) => {
+    const marker = item.task
+      ? item.checked
+        ? '☑  '
+        : '☐  '
+      : list.ordered
+        ? `${idx + 1}.  `
+        : level > 0
+          ? '◦  '
+          : '•  ';
+
+    const mainChildren: ParagraphChild[] = [
+      new TextRun({
+        text: marker,
+        bold: true,
+        color: '475569',
+        size: sizeHalfPt,
+        font: 'Calibri',
+      }),
+    ];
+    const nested: Paragraph[] = [];
+
+    for (const tok of item.tokens) {
+      if (tok.type === 'list') {
+        nested.push(...buildDocxList(tok as Tokens.List, sizeHalfPt, level + 1));
+      } else if (tok.type === 'paragraph') {
+        mainChildren.push(
+          ...inlineTokensToDocxChildren((tok as Tokens.Paragraph).tokens, {sizeHalfPt})
+        );
+      } else if (tok.type === 'text') {
+        const t = tok as Tokens.Text;
+        if (t.tokens) {
+          mainChildren.push(...inlineTokensToDocxChildren(t.tokens, {sizeHalfPt}));
+        } else {
+          mainChildren.push(
+            new TextRun({text: t.text, size: sizeHalfPt, font: 'Calibri', color: '1F2937'})
+          );
+        }
+      } else if (tok.type === 'code') {
+        nested.push(
+          ...buildDocxCodeBlock((tok as Tokens.Code).text, (tok as Tokens.Code).lang, sizeHalfPt)
+        );
+      }
+    }
+
+    out.push(
+      new Paragraph({
+        spacing: {after: 80, line: 276},
+        indent: {left: 360 * (level + 1), hanging: 220},
+        children: mainChildren,
+      })
+    );
+    out.push(...nested);
+  });
+  return out;
 }
 
 /**
- * Exports Markdown as a neatly structured Excel (.xlsx) workbook.
- * Each GFM table gets its own auto-sized worksheet, plus a structured Document summary sheet.
+ * Exports Markdown as a neatly formatted Microsoft Word (.docx) document.
+ * When PlantUML is enabled, diagrams are fetched as PNG and embedded cleanly.
  */
-export function downloadXlsxFile(title: string, content: string): void {
-  const wb = XLSX.utils.book_new();
-  const usedNames = new Set<string>();
+export async function downloadDocxFile(
+  title: string,
+  content: string,
+  options: PdfExportOptions,
+  plantUmlConfig?: PlantUmlConfig
+): Promise<ExportResult> {
+  const scaleFactor = Math.min(1.5, Math.max(0.5, (options.scale || 100) / 100));
+  const halfPt = (ptSize: number) => Math.max(12, Math.round(ptSize * 2 * scaleFactor));
+  const bodySize = halfPt(10.5);
+
+  const isLandscape = options.orientation === 'landscape';
+  // Page dimensions in twips (1 inch = 1440 twips)
+  const pageWTwips =
+    options.paperSize === 'letter' ? (isLandscape ? 15840 : 12240) : isLandscape ? 16838 : 11906;
+  const pageHTwips =
+    options.paperSize === 'letter' ? (isLandscape ? 12240 : 15840) : isLandscape ? 11906 : 16838;
+  const marginTwips = options.margin === 'compact' ? 567 : options.margin === 'wide' ? 1360 : 907;
+  const maxImageWidthPx = Math.max(280, Math.round(((pageWTwips - marginTwips * 2) / 1440) * 96));
+  const maxImageHeightPx = Math.max(320, Math.round(((pageHTwips - marginTwips * 2) / 1440) * 96 - 60));
+
   const tokens = marked.lexer(content || '');
+  const children: Array<Paragraph | Table> = [];
+  let embeddedDiagrams = 0;
+  let failedDiagrams = 0;
 
-  const summaryRows: string[][] = [['Section', 'Type', 'Content']];
-  let currentSection = baseFileName(title);
-  let tableCount = 0;
-
-  const tablesToAppend: Array<{name: string; rows: string[][]}> = [];
+  if (options.includeHeader) {
+    children.push(
+      new Paragraph({
+        spacing: {after: 220},
+        border: {bottom: {style: BorderStyle.SINGLE, size: 6, color: 'CBD5E1'}},
+        children: [
+          new TextRun({
+            text: `${title} — ${new Date().toLocaleDateString('en-US', {
+              day: '2-digit',
+              month: 'long',
+              year: 'numeric',
+            })}`,
+            size: halfPt(8.5),
+            color: '64748B',
+            font: 'Calibri',
+          }),
+        ],
+      })
+    );
+  }
 
   for (const token of tokens) {
     switch (token.type) {
       case 'heading': {
         const h = token as Tokens.Heading;
-        const text = inlineTokensToPlainText(h.tokens);
-        currentSection = text || currentSection;
-        summaryRows.push([currentSection, `Heading ${h.depth}`, text]);
+        const headingMap = [
+          HeadingLevel.HEADING_1,
+          HeadingLevel.HEADING_2,
+          HeadingLevel.HEADING_3,
+          HeadingLevel.HEADING_4,
+        ];
+        const idx = Math.min(3, Math.max(0, h.depth - 1));
+        const sizes = [19, 14.5, 12.2, 10.8];
+        children.push(
+          new Paragraph({
+            heading: headingMap[idx],
+            spacing: {before: idx === 0 ? 180 : 200, after: 110},
+            border:
+              idx <= 1
+                ? {
+                    bottom: {
+                      style: BorderStyle.SINGLE,
+                      size: idx === 0 ? 8 : 4,
+                      color: idx === 0 ? 'CBD5E1' : 'E2E8F0',
+                    },
+                  }
+                : undefined,
+            children: inlineTokensToDocxChildren(h.tokens, {
+              bold: true,
+              sizeHalfPt: halfPt(sizes[idx]),
+            }),
+          })
+        );
         break;
       }
       case 'paragraph': {
         const p = token as Tokens.Paragraph;
-        const text = inlineTokensToPlainText(p.tokens);
-        if (text.trim()) summaryRows.push([currentSection, 'Paragraph', text]);
-        break;
-      }
-      case 'list': {
-        const list = token as Tokens.List;
-        list.items.forEach((item, idx) => {
-          const marker = item.task ? (item.checked ? '[x]' : '[ ]') : list.ordered ? `${idx + 1}.` : '•';
-          const text = `${marker} ${item.text.replace(/\s+/g, ' ').trim()}`;
-          summaryRows.push([currentSection, 'List Item', text]);
-        });
+        children.push(
+          new Paragraph({
+            spacing: {after: 130, line: 288},
+            children: inlineTokensToDocxChildren(p.tokens, {sizeHalfPt: bodySize}),
+          })
+        );
         break;
       }
       case 'code': {
         const c = token as Tokens.Code;
-        summaryRows.push([currentSection, `Code (${c.lang || 'text'})`, c.text]);
+        if (isPlantUmlLang(c.lang) && plantUmlConfig?.enabled) {
+          const png = await fetchPlantUmlPng(c.text, plantUmlConfig);
+          if (png) {
+            embeddedDiagrams += 1;
+            let w = png.widthPx * scaleFactor;
+            let h = png.heightPx * scaleFactor;
+            if (options.fitToPage || w > maxImageWidthPx) {
+              const ratio = Math.min(1, maxImageWidthPx / w);
+              w *= ratio;
+              h *= ratio;
+            }
+            if (h > maxImageHeightPx) {
+              const ratio = maxImageHeightPx / h;
+              w *= ratio;
+              h *= ratio;
+            }
+            children.push(
+              new Paragraph({
+                alignment: AlignmentType.CENTER,
+                spacing: {before: 140, after: 160},
+                children: [
+                  new ImageRun({
+                    type: 'png',
+                    data: png.data,
+                    transformation: {
+                      width: Math.max(40, Math.round(w)),
+                      height: Math.max(40, Math.round(h)),
+                    },
+                  }),
+                ],
+              })
+            );
+            break;
+          }
+          failedDiagrams += 1;
+        }
+        children.push(...buildDocxCodeBlock(c.text, c.lang, bodySize));
         break;
       }
       case 'blockquote': {
         const b = token as Tokens.Blockquote;
-        summaryRows.push([currentSection, 'Quote', b.text.trim()]);
-        break;
-      }
-      case 'table': {
-        const tbl = token as Tokens.Table;
-        tableCount += 1;
-        const header = tbl.header.map((c) => inlineTokensToPlainText(c.tokens));
-        const body = tbl.rows.map((r) => r.map((c) => inlineTokensToPlainText(c.tokens)));
-        const rows = [header, ...body];
-        const sheetLabel = sanitizeSheetName(
-          currentSection && currentSection !== baseFileName(title)
-            ? currentSection
-            : `Table ${tableCount}`,
-          usedNames
+        const innerRuns: ParagraphChild[] = [];
+        b.tokens.forEach((bt, idx) => {
+          if (idx > 0) innerRuns.push(new TextRun({break: 1}));
+          if (bt.type === 'paragraph') {
+            innerRuns.push(
+              ...inlineTokensToDocxChildren((bt as Tokens.Paragraph).tokens, {
+                italics: true,
+                sizeHalfPt: halfPt(10),
+              })
+            );
+          } else {
+            innerRuns.push(
+              new TextRun({
+                text: bt.raw.trim(),
+                italics: true,
+                size: halfPt(10),
+                color: '475569',
+              })
+            );
+          }
+        });
+        children.push(
+          new Paragraph({
+            spacing: {before: 100, after: 140, line: 276},
+            indent: {left: 240, right: 120},
+            shading: {type: ShadingType.CLEAR, color: 'auto', fill: 'F8FAFC'},
+            border: {left: {style: BorderStyle.SINGLE, size: 18, color: '6366F1'}},
+            children: innerRuns,
+          })
         );
-        tablesToAppend.push({name: sheetLabel, rows});
-        summaryRows.push([
-          currentSection,
-          `Table (${body.length} rows)`,
-          `See sheet "${sheetLabel}"`,
-        ]);
         break;
       }
-      default:
+      case 'table':
+        children.push(buildDocxTable(token as Tokens.Table, bodySize));
+        children.push(new Paragraph({spacing: {after: 120}, children: []}));
         break;
+      case 'list':
+        children.push(...buildDocxList(token as Tokens.List, bodySize, 0));
+        break;
+      case 'hr':
+        children.push(
+          new Paragraph({
+            spacing: {before: 140, after: 180},
+            border: {bottom: {style: BorderStyle.SINGLE, size: 6, color: 'CBD5E1'}},
+            children: [],
+          })
+        );
+        break;
+      case 'space':
+        break;
+      default: {
+        const raw = (token as {raw?: string}).raw?.trim();
+        if (raw) {
+          children.push(
+            new Paragraph({
+              spacing: {after: 120},
+              children: [new TextRun({text: raw, size: bodySize, font: 'Calibri'})],
+            })
+          );
+        }
+        break;
+      }
     }
   }
 
-  // Append table sheets first so Excel opens directly on the structured table data if present
-  for (const tbl of tablesToAppend) {
-    const ws = XLSX.utils.aoa_to_sheet(tbl.rows);
-    ws['!cols'] = autoFitColumns(tbl.rows);
-    if (tbl.rows.length > 0 && tbl.rows[0].length > 0) {
-      ws['!autofilter'] = {
-        ref: XLSX.utils.encode_range({
-          s: {r: 0, c: 0},
-          e: {r: tbl.rows.length - 1, c: tbl.rows[0].length - 1},
-        }),
-      };
-    }
-    XLSX.utils.book_append_sheet(wb, ws, tbl.name);
-  }
+  const doc = new Document({
+    sections: [
+      {
+        properties: {
+          page: {
+            size: {
+              width: pageWTwips,
+              height: pageHTwips,
+              orientation: isLandscape ? PageOrientation.LANDSCAPE : PageOrientation.PORTRAIT,
+            },
+            margin: {
+              top: marginTwips,
+              bottom: marginTwips,
+              left: marginTwips,
+              right: marginTwips,
+            },
+          },
+        },
+        children,
+      },
+    ],
+  });
 
-  const docSheetName = sanitizeSheetName('Document', usedNames);
-  const docWs = XLSX.utils.aoa_to_sheet(summaryRows);
-  docWs['!cols'] = autoFitColumns(summaryRows, 80);
-  XLSX.utils.book_append_sheet(wb, docWs, docSheetName);
-
-  XLSX.writeFile(wb, `${baseFileName(title)}.xlsx`);
+  const blob = await Packer.toBlob(doc);
+  triggerBlobDownload(blob, `${baseFileName(title)}.docx`);
+  return {embeddedDiagrams, failedDiagrams};
 }

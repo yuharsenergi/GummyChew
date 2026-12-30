@@ -83,7 +83,7 @@ MarkDock stays **100% offline by default** with zero external requests. To rende
     ├── data/             # Theme presets, starter docs, offline emoji catalog
     ├── hooks/            # PWA install & offline connectivity hooks
     ├── types/            # TypeScript interfaces
-    └── utils/            # Markdown parser, PlantUML, ODT/XLSX exporters, share API
+    └── utils/            # Markdown parser, PlantUML, ODT/DOCX exporters, share API
 ```
 
 ---
