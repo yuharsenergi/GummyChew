@@ -80,6 +80,9 @@ import {
   ShareRoute,
   clearShareRouteFromLocation,
   getShareRouteFromLocation,
+  getStoredShareRef,
+  saveStoredShareRef,
+  updateShortShare,
 } from './utils/shareLink';
 import {
   WorkspaceBackup,
@@ -340,8 +343,25 @@ export default function App() {
     saveTabs(nextTabs);
     pushHistoryEntry(updatedTab, 'manual');
     lastAutoSnapshotRef.current = `${updatedTab.id}:${updatedTab.content.length}:${updatedTab.content.slice(-32)}`;
-    showToast(`Saved "${updatedTab.title}" to local history.`);
-  }, [activeTab, tabs, pushHistoryEntry, showToast]);
+
+    const shareRef = getStoredShareRef(updatedTab.id);
+    if (shareRef) {
+      updateShortShare(shareRef.id, shareRef.editToken, {
+        title: updatedTab.title,
+        content: updatedTab.content,
+        mode: themeConfig.mode,
+      })
+        .then(({updatedAt}) => {
+          saveStoredShareRef(updatedTab.id, {...shareRef, updatedAt});
+          showToast(`Saved "${updatedTab.title}" & updated share link.`);
+        })
+        .catch(() => {
+          showToast(`Saved locally, but failed to update share link.`, 'warn');
+        });
+    } else {
+      showToast(`Saved "${updatedTab.title}" to local history.`);
+    }
+  }, [activeTab, tabs, pushHistoryEntry, showToast, themeConfig.mode]);
 
   const handleNewTab = useCallback((title?: string, content?: string) => {
     const now = Date.now();
