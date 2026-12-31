@@ -1,89 +1,144 @@
-# MarkDock — Offline Markdown Studio
+# MarkDock — Offline-First Markdown Studio
 
-**MarkDock** is a fast, **100% offline** browser-based Markdown editor and live preview workbench inspired by **Postman** and **Insomnia**. All documents, themes, zoom preferences, and version history are stored locally in your browser via `localStorage` and a **PWA Service Worker** cache—no backend, no database, and zero external internet requests required at runtime.
+**MarkDock** is a fast, **offline-first** browser-based Markdown editor and live preview workbench inspired by **Postman** and **Insomnia**. All documents, themes, zoom preferences, and cached file history live locally in your browser via `localStorage` and a **PWA Service Worker** cache—paired with an optional lightweight **Node 26 + Express + built-in SQLite** server (`server.ts`) for short read-only share links (`/#s/<id>`).
 
 ---
 
 ## Features
 
-- **Postman / Insomnia-Style Multi-Tab Layout** — Open, switch, double-click to rename, and close multiple `.md` tabs with dirty indicators and a resizable split pane (`Editor` / `Split` / `Preview`).
-- **VS Code-Style Code Editor (CodeMirror 6)** — Includes `Ctrl+X` cut line/selection, `Alt+↑/↓` move line, `Ctrl+D` multiple word mark / multi-cursor, `Ctrl+H` find & replace, `Ctrl+F` find, `Ctrl+Shift+K` delete line, `Ctrl+B`/`Ctrl+I` bold/italic, `Ctrl+/`, `Alt+Click`, code folding, and per-tab Undo/Redo history.
-- **Live Preview with Syntax Highlighting** — Powered locally by `marked`, `highlight.js`, and `DOMPurify` with GitHub Flavored Markdown (tables, task lists, blockquotes, fenced code blocks, and one-click Copy buttons).
-- **Offline Emoji & Symbols Picker** — Searchable toolbar picker with categories (`Symbols`, `Docs`, `Faces`, `Tech`, `Math`) and a **Char / Code** toggle to insert raw symbols (e.g. `©`, `®`, `™`, `→`) or HTML/Markdown entities (e.g. `&copy;`, `&reg;`, `&trade;`, `&rarr;`, `&mdash;`).
-- **Mobile-Friendly Zoom Controls** — Inline **Zoom Out**, clickable percentage reset (`100%`), **Zoom In**, and **Reset Zoom** (`70%`–`200%`, plus `Ctrl+-` / `Ctrl++` / `Ctrl+0`) right on the editor toolbar and preview-only bar.
-- **Theme & Editor Customization** — Inside **Settings → Theme & Font**, switch between **Dark** and **Light** modes, 6 curated theme presets (`Obsidian Ink`, `Midnight Code`, `Forest Night`, `Crisp Paper`, `Warm Sepia`, `Soft Slate`), 6 accent colors, font sizes, font family (`Sans` / `Serif` / `Mono`), line height, tab size, word wrap, line numbers, and sync scroll.
-- **Collapsible Document History Sidebar** — Collapsed by default; expand anytime to search saved snapshots, restore into a new tab or current tab, browse open tabs, launch starter templates, or export/import full JSON workspace backups.
-- **Calm 1-Minute Auto-Save & Session Restore** — Automatically snapshots unsaved changes every 1 minute and restores your last session from local browser storage on reload.
-- **Local File I/O & Export** — Load local `.md` / `.markdown` / `.txt` / `.mdx` files (or drag and drop), download `.md`, export standalone `.html` with embedded syntax styles, and **Export PDF** as crisp vector text with syntax highlighting.
-- **Session Cache Management** — Top-right **Settings** panel includes storage usage summary, **Clear Data Only** (resets tabs/history while keeping your theme), and **Reset All & Clear Cache** (factory reset).
-- **Full Offline PWA** — Includes Web App Manifest, Service Worker precaching, PNG icons, and an in-app install button.
+- **Multi-Tab Workbench & Flexible Split View** — Open, switch, double-click to rename, and close multiple `.md` tabs with dirty indicators. Switch between `Editor` / `Split` / `Preview`, and choose **Left & Right** or **Top & Bottom** split layout inside **Settings → Split View Layout** (with draggable resize divider).
+- **VS Code-Style Code Editor (CodeMirror 6)** — Includes `Ctrl+X` cut line/selection, `Alt+↑/↓` move line, `Ctrl+D` multiple word mark / multi-cursor, `Ctrl+H` find & replace, `Ctrl+F` find, `Ctrl+Shift+K` delete line, `Ctrl+B`/`Ctrl+I` bold/italic, `Ctrl+/`, `Alt+Click`, code folding, and per-tab Undo/Redo.
+- **Live Preview with Syntax Highlighting & PlantUML** — Powered locally by `marked`, `highlight.js`, and `DOMPurify` with full-width responsive prose, GFM tables, task lists, blockquotes, fenced code blocks with Copy buttons, and PlantUML diagram rendering (` ```plantuml ` / ` ```puml `).
+- **Offline Emoji & Symbols Picker** — Searchable toolbar picker (`Symbols`, `Docs`, `Faces`, `Tech`, `Math`) with a **Char / Code** toggle to insert raw characters or HTML entities (`&copy;`, `&rarr;`, `&mdash;`, etc.).
+- **Independent Editor & Preview Zoom** — Separate **Editor Zoom** and **Preview Zoom** controls (`70%`–`200%`, plus `Ctrl+-` / `Ctrl++` / `Ctrl+0`) directly on each pane's toolbar in both Split and single-pane views.
+- **Light-First Themes & Color-Vision Accessibility** — Defaults to **Crisp Paper** (Light Mode). **Settings → Theme & Font** provides **Light** and **Dark** presets, **colorblind-safe** palettes (**Blue/Amber Safe Dark**, **Blue/Orange Safe Light**), accent colors, custom `<input type="color">` overrides (**Background, Panel, Editor Background, Primary/Secondary Text, Accent**), font sizes/family (`Sans`/`Serif`/`Mono`), line height, and editor toggles. Theme settings persist on **Clear Data Only** and reset on **Reset All & Clear Cache**.
+- **Configurable Auto-Save & Deduplicated File History** — **Auto-Save** defaults to **Disabled**; when enabled in **Settings**, choose an interval from **1 to 5 minutes**. The **History** sidebar keeps **one latest entry per unique file** opened or saved (no duplicate versions piling up), plus open tabs, starter templates, and JSON backup/restore.
+- **Multi-Format Export with Render Zoom** — Export documents as:
+  - **PDF** (crisp vector text & syntax highlighting via `@media print`)
+  - **HTML** (standalone full-width file with embedded theme & syntax CSS)
+  - **ODT** (formatted OpenDocument Text with embedded **PlantUML SVG** vector diagrams)
+  - **DOCX** (formatted Microsoft Word document with embedded **PlantUML PNG** diagrams)
+  - Includes **50%–150% render zoom**, **Fit to A4 / Letter**, orientation, margins, and optional header.
+- **Local SQLite Short Share Links** — Generate compact read-only URLs (`/#s/<id>`) stored in `shares.db` via Node's built-in `node:sqlite`. Pressing **`Ctrl+S` / Save** automatically updates any linked share entry in SQLite so the same short URL always shows the latest version.
+- **Browser-Safe Keyboard Shortcuts** — Uses `Alt` shortcuts for tab management so browsers never hijack them (see table below).
+- **Session Cache Management & Full PWA** — Storage summary, **Clear Data Only** (preserves theme/custom colors), **Reset All & Clear Cache** (factory reset), Service Worker offline caching, and installable PWA icons.
+
+---
+
+## Keyboard Shortcuts
+
+> Browsers reserve `Ctrl+N`, `Ctrl+T`, and `Ctrl+W` for browser windows/tabs and prevent web apps from overriding them. MarkDock uses browser-safe `Alt` shortcuts instead.
+
+| Shortcut | Action |
+| :--- | :--- |
+| `Alt + N` | Open a new document tab |
+| `Alt + W` | Close the active document tab |
+| `Alt + [` / `Alt + ]` | Switch previous / next document tab |
+| `Alt + P` / `Ctrl + Shift + P` | Open Export dialog (PDF / HTML / ODT / DOCX) |
+| `Ctrl + S` | Save to local cache & update linked SQLite share |
+| `Ctrl + F` / `Ctrl + H` | Find / Find & Replace |
+| `Ctrl + D` / `Alt + Click` | Multi-cursor selection |
+| `Ctrl + X` | Cut current line (when nothing is selected) |
+| `Alt + ↑ / ↓` | Move active line up or down |
+| `Ctrl + Shift + K` | Delete current line |
+| `Ctrl + B` / `Ctrl + I` | **Bold** / *Italic* |
+| `Ctrl + +` / `Ctrl + -` / `Ctrl + 0` | Zoom In / Out / Reset (active pane) |
 
 ---
 
 ## Quick Start
 
-### Option 1: Run Locally with Node.js
+### Option 1: Run Locally with Node.js (Recommended: Node 22+ / 26)
 
-> **`esbuild` Note:** Version `2.28` does not exist on npm (`esbuild` uses `0.x`). The latest stable release is `0.28.2` (`esbuild@^0.28.0`). See [`INSTALL.md`](./INSTALL.md) for the full offline installation guideline.
+> **`esbuild` Note:** Version `2.28` does not exist on npm (`esbuild` uses `0.x`). Keep `esbuild@^0.28.0`.
 
 ```bash
 npm install
 npm run dev
 ```
 
-Open `http://localhost:3000` in your browser.
+`server.ts` starts on **`http://localhost:3000`** (automatically picking the next free port if `3000` is occupied) and creates `./data/shares.db` automatically using Node's built-in `node:sqlite`.
 
-To build the static production bundle:
+Production build:
 
 ```bash
 npm run build
-npm run preview -- --port 4173
+npm start
 ```
 
-### Option 2: Run with Docker Compose (with Local SQLite Short Links)
+### Option 2: Run with Docker Compose (`node:26-alpine`)
 
-Build and start MarkDock (Node 22 + Express + built-in SQLite) on port **`8080`**:
+Build and start MarkDock on port **`8080`**:
 
 ```bash
 docker compose up -d --build
 ```
 
-Then open **`http://localhost:8080`** in your browser. Shared short links (`/#s/<id>`) are persisted locally inside the `markdock-data` Docker volume (`/data/shares.db`). To inspect `shares.db` directly on your host machine, switch the volume in `docker-compose.yml` to `./data:/data`.
-
-To stop the container (data is preserved in the volume):
-
-```bash
-docker compose down
-```
+- **Host `.env` & `markdock.config.ts`**: `docker-compose.yml` reads `.env` from the host (`required: false`) and bind-mounts `./markdock.config.ts:/app/markdock.config.ts:ro`. Runtime settings are exposed via `GET /api/config`, so config/env edits apply after `docker compose restart markdock` without rebuilding.
+- **Offline staging build**: `node_modules` is included in the Docker build context (not ignored in `.dockerignore`). If your staging server has no internet, build using host `node_modules/`:
+  ```bash
+  docker compose build --build-arg OFFLINE_BUILD=true
+  docker compose up -d
+  ```
+- **SQLite Persistence**: Short share links are stored in the `markdock-data` volume (`/data/shares.db`). To inspect the DB directly on the host, change the volume mapping in `docker-compose.yml` to `./data:/data`.
+- Stop container (volume data preserved): `docker compose down` *(avoid `-v` unless you want to wipe SQLite data)*.
 
 ---
 
-## Self-Hosted PlantUML (Optional)
+## Backing Up SQLite (`shares.db`)
 
-MarkDock stays **100% offline by default** with zero external requests. To render ```` ```plantuml ```` or ```` ```puml ```` fenced code blocks using your own PlantUML server (for example `https://plantuml.myhosting.com`), configure it in any of three ways:
+MarkDock runs SQLite in **WAL mode** (`shares.db`, `shares.db-wal`, `shares.db-shm`). Avoid copying only `shares.db` while the server is running.
 
-1. **Config file (`markdock.config.ts`)** — Set default `enabled`, `serverUrl`, and `format` (`'svg'` or `'png'`).
-2. **Environment variables (`.env`)** — Override at build time with `VITE_PLANTUML_ENABLED`, `VITE_PLANTUML_URL`, and `VITE_PLANTUML_FORMAT` (see `.env.example`).
-3. **Runtime UI** — Toggle and change the server URL anytime inside **Settings → PlantUML Server** (stored locally in your browser).
+**Hot backup (no downtime):**
+
+```bash
+# Docker
+docker exec markdock node -e "const {DatabaseSync}=require('node:sqlite'); new DatabaseSync('/data/shares.db').exec(\"VACUUM INTO '/data/backup.db'\");"
+docker cp markdock:/data/backup.db ./shares-$(date +%F).db
+docker exec markdock rm -f /data/backup.db
+
+# Without Docker
+node -e "const {DatabaseSync}=require('node:sqlite'); new DatabaseSync('./data/shares.db').exec(\"VACUUM INTO './shares-backup.db'\");"
+```
+
+**Verify backup integrity:**
+
+```bash
+node -e "const {DatabaseSync}=require('node:sqlite'); const db=new DatabaseSync('./shares-backup.db'); console.log(db.prepare('PRAGMA integrity_check').all(), db.prepare('SELECT COUNT(*) AS total FROM shares').get());"
+```
+
+Health check endpoint: `GET /api/health` → `{"ok":true,"storage":"sqlite"}`.
+
+---
+
+## PlantUML Configuration
+
+By default, `markdock.config.ts` enables PlantUML using the public server **`https://www.plantuml.com/plantuml`** (`format: 'svg'`). You can override it with:
+
+1. **`markdock.config.ts`** — Default `enabled`, `serverUrl`, and `format` (`'svg'` or `'png'`).
+2. **Environment variables (`.env`)** — `VITE_PLANTUML_ENABLED`, `VITE_PLANTUML_URL`, and `VITE_PLANTUML_FORMAT` (see `.env.example`).
+3. **Runtime UI** — Override locally in your browser anytime under **Settings → PlantUML Server**.
+
+> **Note:** Exporting PlantUML diagrams into **ODT** (SVG) or **DOCX** (PNG) requires the configured PlantUML server to allow browser CORS requests; otherwise exports fall back to the raw PlantUML code block with a warning toast.
 
 ---
 
 ## Project Structure
 
 ```text
-├── server.ts             # Express + Node 22 built-in SQLite API for short share links
-├── Dockerfile            # Multi-stage Node 22 Alpine build (non-root runtime)
-├── docker-compose.yml    # Container orchestration (port 8080 + persistent SQLite volume)
-├── nginx.conf            # Optional reverse-proxy / static SPA config
-├── markdock.config.ts    # Default app configuration (self-hosted PlantUML)
+├── server.ts             # Express + built-in node:sqlite API (/api/health, /api/config, /api/shares)
+├── Dockerfile            # Multi-stage node:26-alpine build (supports OFFLINE_BUILD=true)
+├── docker-compose.yml    # Port 8080, host .env & markdock.config.ts mount, persistent SQLite volume
+├── markdock.config.ts    # Default PlantUML & app configuration
+├── .env.example          # Environment variable template
 ├── INSTALL.md            # Detailed offline installation guide
 ├── public/               # PWA icons (SVG, 192px, 512px, maskable, iOS)
 └── src/
-    ├── components/       # Editor, Preview, Sidebar, Modals, ShareModal, EmojiPicker
-    ├── data/             # Theme presets, starter docs, offline emoji catalog
+    ├── components/       # Editor, Preview, Sidebar, Settings, ThemeCustomizer, Export, Share, About
+    ├── data/             # Light/dark/colorblind-safe themes, starter docs, offline emoji catalog
     ├── hooks/            # PWA install & offline connectivity hooks
     ├── types/            # TypeScript interfaces
-    └── utils/            # Markdown parser, PlantUML, ODT/DOCX exporters, share API
+    └── utils/            # Markdown parser, PlantUML, ODT/DOCX exporters, storage, share API
 ```
 
 ---

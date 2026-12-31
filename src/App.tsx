@@ -651,10 +651,21 @@ export default function App() {
     else handleEditorZoomReset();
   }, [viewMode, handlePreviewZoomReset, handleEditorZoomReset]);
 
-  // Global keyboard shortcuts (workspace-level)
+  // Global keyboard shortcuts (workspace-level, capture phase so editor doesn't swallow them)
+  // Note: Ctrl+N, Ctrl+T, and Ctrl+W are reserved by browsers at OS/chrome level and cannot be overridden.
   useEffect(() => {
+    const switchTabByOffset = (offset: number) => {
+      if (tabs.length <= 1) return;
+      const idx = tabs.findIndex((t) => t.id === activeTabId);
+      const nextIdx = (idx + offset + tabs.length) % tabs.length;
+      if (tabs[nextIdx]) setActiveTabId(tabs[nextIdx].id);
+    };
+
     const onKeyDown = (e: KeyboardEvent) => {
       const mod = e.ctrlKey || e.metaKey;
+      const key = e.key.toLowerCase();
+      const code = e.code;
+
       if (e.key === 'Escape') {
         setShowThemeModal(false);
         setShowAboutModal(false);
@@ -669,44 +680,69 @@ export default function App() {
         setEditingTabId(null);
         return;
       }
-      if (mod && e.key.toLowerCase() === 'n') {
+
+      // Browser-safe tab shortcuts: Alt+N / Ctrl+Alt+N (new tab), Alt+W / Ctrl+Alt+W (close tab)
+      if (e.altKey && !e.shiftKey && (code === 'KeyN' || key === 'n')) {
         e.preventDefault();
+        e.stopPropagation();
         handleNewTab();
         return;
       }
-      if (mod && e.key.toLowerCase() === 'w') {
+      if (e.altKey && !e.shiftKey && (code === 'KeyW' || key === 'w')) {
         e.preventDefault();
+        e.stopPropagation();
         if (activeTab) handleCloseTab(activeTab.id);
         return;
       }
-      if (mod && e.key.toLowerCase() === 's') {
+      if (e.altKey && !e.shiftKey && (code === 'BracketLeft' || key === '[')) {
         e.preventDefault();
-        handleSaveActive();
+        e.stopPropagation();
+        switchTabByOffset(-1);
         return;
       }
-      if (mod && e.shiftKey && e.key.toLowerCase() === 'p') {
+      if (e.altKey && !e.shiftKey && (code === 'BracketRight' || key === ']')) {
         e.preventDefault();
+        e.stopPropagation();
+        switchTabByOffset(1);
+        return;
+      }
+      if (e.altKey && !e.shiftKey && (code === 'KeyP' || key === 'p')) {
+        e.preventDefault();
+        e.stopPropagation();
         setShowPdfModal(true);
         return;
       }
-      if (mod && (e.key === '=' || e.key === '+')) {
+
+      if (mod && !e.altKey && (code === 'KeyS' || key === 's')) {
+        e.preventDefault();
+        e.stopPropagation();
+        handleSaveActive();
+        return;
+      }
+      if (mod && e.shiftKey && (code === 'KeyP' || key === 'p')) {
+        e.preventDefault();
+        e.stopPropagation();
+        setShowPdfModal(true);
+        return;
+      }
+      if (mod && !e.altKey && (e.key === '=' || e.key === '+' || code === 'Equal' || code === 'NumpadAdd')) {
         e.preventDefault();
         handleZoomIn();
         return;
       }
-      if (mod && e.key === '-') {
+      if (mod && !e.altKey && (e.key === '-' || code === 'Minus' || code === 'NumpadSubtract')) {
         e.preventDefault();
         handleZoomOut();
         return;
       }
-      if (mod && e.key === '0') {
+      if (mod && !e.altKey && (e.key === '0' || code === 'Digit0' || code === 'Numpad0')) {
         e.preventDefault();
         handleZoomReset();
       }
     };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [activeTab, handleCloseTab, handleNewTab, handleSaveActive, handleZoomIn, handleZoomOut, handleZoomReset]);
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
+  }, [tabs, activeTabId, activeTab, handleCloseTab, handleNewTab, handleSaveActive, handleZoomIn, handleZoomOut, handleZoomReset]);
 
   // Split pane pointer drag resize (horizontal or vertical)
   useEffect(() => {
@@ -956,7 +992,7 @@ export default function App() {
                           handleCloseTab(tab.id);
                         }}
                         className="rounded p-0.5 text-muted opacity-70 hover:bg-active hover:text-primary hover:opacity-100 transition-opacity cursor-pointer shrink-0"
-                        title="Close tab"
+                        title="Close tab (Alt+W)"
                         aria-label={`Close ${tab.title}`}
                       >
                         <X className="h-3 w-3" />
@@ -969,7 +1005,7 @@ export default function App() {
                   type="button"
                   onClick={() => handleNewTab()}
                   className="flex h-full w-9 shrink-0 items-center justify-center border-r border-theme text-secondary hover:bg-elevated hover:text-primary transition-colors cursor-pointer"
-                  title="New tab (Ctrl+N)"
+                  title="New tab (Alt+N)"
                   aria-label="New tab"
                 >
                   <FilePlus2 className="h-3.5 w-3.5" />

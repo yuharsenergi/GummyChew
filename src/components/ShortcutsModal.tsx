@@ -34,9 +34,10 @@ const SHORTCUT_GROUPS = [
       {keys: 'Ctrl + B', desc: 'Bold text (**bold**)'},
       {keys: 'Ctrl + I', desc: 'Italic text (*italic*)'},
       {keys: 'Ctrl + S', desc: 'Save snapshot to Local History'},
-      {keys: 'Ctrl + N', desc: 'Open a new document tab'},
-      {keys: 'Ctrl + W', desc: 'Close the active document tab'},
-      {keys: 'Ctrl + Shift + P', desc: 'Open Export PDF dialog'},
+      {keys: 'Alt + N', desc: 'Open a new document tab'},
+      {keys: 'Alt + W', desc: 'Close the active document tab'},
+      {keys: 'Alt + [ / Alt + ]', desc: 'Switch previous / next document tab'},
+      {keys: 'Alt + P / Ctrl + Shift + P', desc: 'Open Export dialog'},
     ],
   },
 ];
@@ -72,6 +73,9 @@ export function ShortcutsModal({open, onClose}: ShortcutsModalProps) {
         </div>
 
         <div className="space-y-5 p-5">
+          <p className="rounded-md border border-theme-subtle bg-canvas p-3 text-[11.5px] leading-relaxed text-secondary">
+            Browsers reserve <kbd className="rounded border border-theme bg-elevated px-1 font-mono text-[10px]">Ctrl+N</kbd>, <kbd className="rounded border border-theme bg-elevated px-1 font-mono text-[10px]">Ctrl+T</kbd>, and <kbd className="rounded border border-theme bg-elevated px-1 font-mono text-[10px]">Ctrl+W</kbd> for browser tabs/windows. MarkDock uses <kbd className="rounded border border-theme bg-elevated px-1 font-mono text-[10px]">Alt</kbd> shortcuts so tab actions work directly inside any browser.
+          </p>
           {SHORTCUT_GROUPS.map((group) => (
             <div key={group.title}>
               <h3 className="mb-2 text-xs font-semibold text-secondary">{group.title}</h3>
