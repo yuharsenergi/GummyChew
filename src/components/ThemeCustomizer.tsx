@@ -3,8 +3,10 @@ import {
   ACCENT_PRESETS,
   DEFAULT_THEME_CONFIG,
   THEME_PRESETS,
+  getAccentPreset,
+  getThemePreset,
 } from '../data/themes';
-import {PreviewFontFamily, ThemeConfig} from '../types/workspace';
+import {CustomThemeColors, PreviewFontFamily, ThemeConfig} from '../types/workspace';
 
 interface ThemeCustomizerProps {
   open: boolean;
@@ -19,14 +21,90 @@ const FONT_OPTIONS: {id: PreviewFontFamily; label: string}[] = [
   {id: 'mono', label: 'Mono'},
 ];
 
+const CUSTOM_COLOR_FIELDS: Array<{
+  key: keyof Omit<CustomThemeColors, 'enabled'>;
+  label: string;
+  cssVar?: string;
+}> = [
+  {key: 'bgCanvas', label: 'Background', cssVar: '--bg-canvas'},
+  {key: 'bgSurface', label: 'Panel / Surface', cssVar: '--bg-surface'},
+  {key: 'editorBg', label: 'Editor Background', cssVar: '--editor-bg'},
+  {key: 'textPrimary', label: 'Primary Text', cssVar: '--text-primary'},
+  {key: 'textSecondary', label: 'Secondary Text', cssVar: '--text-secondary'},
+  {key: 'accent', label: 'Accent Color'},
+];
+
 export function ThemeCustomizer({open, config, onChange, onClose}: ThemeCustomizerProps) {
   if (!open) return null;
 
   const darkPresets = THEME_PRESETS.filter((p) => p.mode === 'dark');
   const lightPresets = THEME_PRESETS.filter((p) => p.mode === 'light');
+  const activePreset = getThemePreset(config.presetId);
+  const activeAccent = getAccentPreset(config.accentId);
+  const customColors: CustomThemeColors = config.customColors || {enabled: false};
 
   const update = <K extends keyof ThemeConfig>(key: K, value: ThemeConfig[K]) => {
     onChange({...config, [key]: value});
+  };
+
+  const getCustomColorValue = (field: (typeof CUSTOM_COLOR_FIELDS)[number]): string => {
+    const existing = customColors[field.key];
+    if (existing && /^#[0-9a-fA-F]{6}$/.test(existing)) return existing;
+    if (field.key === 'accent') return activeAccent.hex;
+    if (field.cssVar && activePreset.vars[field.cssVar]?.startsWith('#')) {
+      return activePreset.vars[field.cssVar];
+    }
+    return '#ffffff';
+  };
+
+  const updateCustomColor = (key: keyof Omit<CustomThemeColors, 'enabled'>, value: string) => {
+    onChange({
+      ...config,
+      customColors: {
+        ...customColors,
+        enabled: true,
+        [key]: value,
+      },
+    });
+  };
+
+  const toggleCustomColors = () => {
+    if (customColors.enabled) {
+      onChange({
+        ...config,
+        customColors: {...customColors, enabled: false},
+      });
+      return;
+    }
+    onChange({
+      ...config,
+      customColors: {
+        enabled: true,
+        bgCanvas: customColors.bgCanvas || activePreset.vars['--bg-canvas'],
+        bgSurface: customColors.bgSurface || activePreset.vars['--bg-surface'],
+        editorBg: customColors.editorBg || activePreset.vars['--editor-bg'],
+        textPrimary: customColors.textPrimary || activePreset.vars['--text-primary'],
+        textSecondary: customColors.textSecondary || activePreset.vars['--text-secondary'],
+        accent: customColors.accent || activeAccent.hex,
+      },
+    });
+  };
+
+  const resetCustomColors = () => {
+    onChange({
+      ...config,
+      customColors: {enabled: false},
+    });
+  };
+
+  const selectPreset = (mode: 'dark' | 'light', presetId: ThemeConfig['presetId']) => {
+    onChange({
+      ...config,
+      mode,
+      presetId,
+      // Disable custom overrides when explicitly choosing a preset so user sees preset accurately
+      customColors: {...customColors, enabled: false},
+    });
   };
 
   return (
@@ -43,8 +121,10 @@ export function ThemeCustomizer({open, config, onChange, onClose}: ThemeCustomiz
       >
         <div className="flex items-center justify-between border-b border-theme px-5 py-3.5">
           <div>
-            <h2 className="text-sm font-semibold text-primary">Theme & Editor Customization</h2>
-            <p className="text-xs text-muted">All preferences are automatically saved in your local browser.</p>
+            <h2 className="text-sm font-semibold text-primary">Theme &amp; Editor Customization</h2>
+            <p className="text-xs text-muted">
+              All preferences are saved locally in this browser.
+            </p>
           </div>
           <button
             type="button"
@@ -64,11 +144,10 @@ export function ThemeCustomizer({open, config, onChange, onClose}: ThemeCustomiz
               <button
                 type="button"
                 onClick={() =>
-                  onChange({
-                    ...config,
-                    mode: 'dark',
-                    presetId: config.mode === 'dark' ? config.presetId : 'obsidian-ink',
-                  })
+                  selectPreset(
+                    'dark',
+                    config.mode === 'dark' ? config.presetId : 'obsidian-ink'
+                  )
                 }
                 className={`flex items-center justify-center gap-2 rounded-md border px-3 py-2 text-xs font-medium transition-colors cursor-pointer ${
                   config.mode === 'dark'
@@ -82,11 +161,10 @@ export function ThemeCustomizer({open, config, onChange, onClose}: ThemeCustomiz
               <button
                 type="button"
                 onClick={() =>
-                  onChange({
-                    ...config,
-                    mode: 'light',
-                    presetId: config.mode === 'light' ? config.presetId : 'crisp-paper',
-                  })
+                  selectPreset(
+                    'light',
+                    config.mode === 'light' ? config.presetId : 'crisp-paper'
+                  )
                 }
                 className={`flex items-center justify-center gap-2 rounded-md border px-3 py-2 text-xs font-medium transition-colors cursor-pointer ${
                   config.mode === 'light'
@@ -103,14 +181,14 @@ export function ThemeCustomizer({open, config, onChange, onClose}: ThemeCustomiz
           {/* Preset Themes */}
           <div>
             <div className="mb-2 text-xs font-medium text-secondary">Dark Theme Presets</div>
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
               {darkPresets.map((preset) => {
-                const active = config.presetId === preset.id;
+                const active = config.presetId === preset.id && !customColors.enabled;
                 return (
                   <button
                     key={preset.id}
                     type="button"
-                    onClick={() => onChange({...config, mode: 'dark', presetId: preset.id})}
+                    onClick={() => selectPreset('dark', preset.id)}
                     className={`flex flex-col rounded-md border p-2.5 text-left transition-colors cursor-pointer ${
                       active
                         ? 'border-[var(--accent)] bg-accent-soft'
@@ -137,14 +215,14 @@ export function ThemeCustomizer({open, config, onChange, onClose}: ThemeCustomiz
             </div>
 
             <div className="mb-2 mt-4 text-xs font-medium text-secondary">Light Theme Presets</div>
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
               {lightPresets.map((preset) => {
-                const active = config.presetId === preset.id;
+                const active = config.presetId === preset.id && !customColors.enabled;
                 return (
                   <button
                     key={preset.id}
                     type="button"
-                    onClick={() => onChange({...config, mode: 'light', presetId: preset.id})}
+                    onClick={() => selectPreset('light', preset.id)}
                     className={`flex flex-col rounded-md border p-2.5 text-left transition-colors cursor-pointer ${
                       active
                         ? 'border-[var(--accent)] bg-accent-soft'
@@ -174,22 +252,30 @@ export function ThemeCustomizer({open, config, onChange, onClose}: ThemeCustomiz
           {/* Accent Color */}
           <div>
             <div className="mb-2 text-xs font-medium text-secondary">Accent Color</div>
-            <div className="flex flex-wrap gap-2">
+            <div className="grid grid-cols-3 gap-2">
               {ACCENT_PRESETS.map((accent) => {
-                const active = config.accentId === accent.id;
+                const active = config.accentId === accent.id && !(customColors.enabled && customColors.accent);
                 return (
                   <button
                     key={accent.id}
                     type="button"
-                    onClick={() => update('accentId', accent.id)}
-                    className={`inline-flex items-center gap-2 rounded-md border px-2.5 py-1.5 text-xs font-medium transition-colors cursor-pointer ${
+                    onClick={() =>
+                      onChange({
+                        ...config,
+                        accentId: accent.id,
+                        customColors: customColors.enabled
+                          ? {...customColors, accent: undefined}
+                          : customColors,
+                      })
+                    }
+                    className={`inline-flex items-center justify-center gap-2 rounded-md border px-2.5 py-1.5 text-xs font-medium transition-colors cursor-pointer ${
                       active
                         ? 'border-[var(--accent)] bg-accent-soft text-primary'
                         : 'border-theme bg-canvas text-secondary hover:bg-elevated'
                     }`}
                   >
                     <span
-                      className="h-3 w-3 rounded-full"
+                      className="h-3 w-3 rounded-full shrink-0"
                       style={{backgroundColor: accent.hex}}
                     />
                     {accent.name}
@@ -197,6 +283,73 @@ export function ThemeCustomizer({open, config, onChange, onClose}: ThemeCustomiz
                 );
               })}
             </div>
+          </div>
+
+          {/* Custom Colors (Color-Vision & Accessibility) */}
+          <div className="rounded-md border border-theme bg-canvas p-3.5 space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <div className="text-xs font-semibold text-primary">
+                  Custom Colors (Accessibility)
+                </div>
+                <div className="text-[11px] text-muted">
+                  Tailor contrast and colors for your vision. Kept on Clear Data Only; reset on Reset All.
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={toggleCustomColors}
+                className={`rounded-md border px-2.5 py-1 text-[11px] font-medium transition-colors cursor-pointer shrink-0 ${
+                  customColors.enabled
+                    ? 'border-[var(--accent)] bg-accent-soft text-accent'
+                    : 'border-theme bg-elevated text-secondary hover:text-primary'
+                }`}
+              >
+                {customColors.enabled ? 'Active' : 'Enable'}
+              </button>
+            </div>
+
+            {customColors.enabled && (
+              <>
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+                  {CUSTOM_COLOR_FIELDS.map((field) => {
+                    const value = getCustomColorValue(field);
+                    return (
+                      <label
+                        key={field.key}
+                        className="flex items-center justify-between gap-2 rounded-md border border-theme bg-surface px-2.5 py-1.5 cursor-pointer"
+                      >
+                        <div className="min-w-0">
+                          <div className="truncate text-[11px] font-medium text-primary">
+                            {field.label}
+                          </div>
+                          <div className="font-mono text-[10px] uppercase text-muted">
+                            {value}
+                          </div>
+                        </div>
+                        <input
+                          type="color"
+                          value={value}
+                          onChange={(e) => updateCustomColor(field.key, e.target.value)}
+                          className="h-6 w-7 shrink-0 cursor-pointer rounded border border-theme bg-transparent p-0"
+                          aria-label={`Choose ${field.label}`}
+                        />
+                      </label>
+                    );
+                  })}
+                </div>
+                <div className="flex justify-end">
+                  <button
+                    type="button"
+                    onClick={resetCustomColors}
+                    className="inline-flex items-center gap-1 rounded-md border border-theme bg-surface px-2.5 py-1 text-[11px] text-secondary hover:bg-elevated hover:text-primary transition-colors cursor-pointer"
+                  >
+                    <RotateCcw className="h-3 w-3" />
+                    Reset Custom Colors
+                  </button>
+                </div>
+              </>
+            )}
           </div>
 
           {/* Typography Sliders */}

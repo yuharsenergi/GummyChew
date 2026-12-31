@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {DatabaseSync} from 'node:sqlite';
 import express, {Request, Response} from 'express';
+import {markdockConfig} from './markdock.config.ts';
 
 const PORT = Number(process.env.PORT) || 3000;
 const IS_PROD = process.env.NODE_ENV === 'production';
@@ -131,6 +132,50 @@ app.use('/api', express.json({limit: '1mb'}));
 
 app.get('/api/health', (_req: Request, res: Response) => {
   res.json({ok: true, storage: 'sqlite'});
+});
+
+app.get('/api/config', (_req: Request, res: Response) => {
+  const envUrl = (process.env.VITE_PLANTUML_URL || process.env.PLANTUML_URL || '').trim();
+  const envEnabledRaw = (
+    process.env.VITE_PLANTUML_ENABLED ||
+    process.env.PLANTUML_ENABLED ||
+    ''
+  )
+    .trim()
+    .toLowerCase();
+  const envFormatRaw = (
+    process.env.VITE_PLANTUML_FORMAT ||
+    process.env.PLANTUML_FORMAT ||
+    ''
+  )
+    .trim()
+    .toLowerCase();
+
+  const enabled =
+    envEnabledRaw === 'true'
+      ? true
+      : envEnabledRaw === 'false'
+        ? false
+        : Boolean(markdockConfig.plantuml.enabled);
+
+  const format: 'svg' | 'png' =
+    envFormatRaw === 'png'
+      ? 'png'
+      : envFormatRaw === 'svg'
+        ? 'svg'
+        : markdockConfig.plantuml.format === 'png'
+          ? 'png'
+          : 'svg';
+
+  const serverUrl = (envUrl || markdockConfig.plantuml.serverUrl || '').replace(/\/+$/, '');
+  res.setHeader('Cache-Control', 'no-store');
+  res.json({
+    plantuml: {
+      enabled,
+      serverUrl,
+      format,
+    },
+  });
 });
 
 app.post('/api/shares', (req: Request, res: Response) => {

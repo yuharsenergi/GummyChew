@@ -190,7 +190,7 @@ export const MarkdownEditor = forwardRef<MarkdownEditorHandle, MarkdownEditorPro
     };
 
     const buildFontTheme = (cfg: ThemeConfig) => {
-      const scaledSize = Math.round(cfg.editorFontSize * ((cfg.zoom || 100) / 100) * 10) / 10;
+      const scaledSize = Math.round(cfg.editorFontSize * ((cfg.editorZoom || 100) / 100) * 10) / 10;
       return EditorView.theme({
         '&': {
           fontSize: `${scaledSize}px`,
@@ -381,7 +381,7 @@ export const MarkdownEditor = forwardRef<MarkdownEditorHandle, MarkdownEditorPro
       themeConfig.tabSize,
       themeConfig.editorFontSize,
       themeConfig.lineHeight,
-      themeConfig.zoom,
+      themeConfig.editorZoom,
     ]);
 
     useImperativeHandle(ref, () => ({

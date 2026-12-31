@@ -190,7 +190,7 @@ export function SharedPreviewPage({
     [loading, docState.content, docState.error, plantUmlConfig]
   );
 
-  const currentZoom = themeConfig.zoom || 100;
+  const currentZoom = themeConfig.previewZoom || 100;
 
   const handleCopyUrl = async () => {
     const ok = await copyTextToClipboard(window.location.href);
@@ -239,7 +239,10 @@ export function SharedPreviewPage({
               <button
                 type="button"
                 onClick={() =>
-                  setThemeConfig((p) => ({...p, zoom: Math.max(70, (p.zoom || 100) - 10)}))
+                  setThemeConfig((p) => ({
+                    ...p,
+                    previewZoom: Math.max(70, (p.previewZoom || 100) - 10),
+                  }))
                 }
                 disabled={currentZoom <= 70}
                 className="rounded p-1 text-secondary hover:bg-elevated hover:text-primary disabled:opacity-35 transition-colors cursor-pointer"
@@ -250,7 +253,7 @@ export function SharedPreviewPage({
               </button>
               <button
                 type="button"
-                onClick={() => setThemeConfig((p) => ({...p, zoom: 100}))}
+                onClick={() => setThemeConfig((p) => ({...p, previewZoom: 100}))}
                 className="min-w-[38px] rounded px-1 py-0.5 text-center font-mono text-[11px] tabular-nums text-secondary hover:bg-elevated hover:text-primary transition-colors cursor-pointer"
                 title="Reset Zoom"
               >
@@ -259,7 +262,10 @@ export function SharedPreviewPage({
               <button
                 type="button"
                 onClick={() =>
-                  setThemeConfig((p) => ({...p, zoom: Math.min(200, (p.zoom || 100) + 10)}))
+                  setThemeConfig((p) => ({
+                    ...p,
+                    previewZoom: Math.min(200, (p.previewZoom || 100) + 10),
+                  }))
                 }
                 disabled={currentZoom >= 200}
                 className="rounded p-1 text-secondary hover:bg-elevated hover:text-primary disabled:opacity-35 transition-colors cursor-pointer"
@@ -271,7 +277,7 @@ export function SharedPreviewPage({
               {currentZoom !== 100 && (
                 <button
                   type="button"
-                  onClick={() => setThemeConfig((p) => ({...p, zoom: 100}))}
+                  onClick={() => setThemeConfig((p) => ({...p, previewZoom: 100}))}
                   className="rounded p-1 text-secondary hover:bg-elevated hover:text-primary transition-colors cursor-pointer"
                   title="Reset Zoom (100%)"
                   aria-label="Reset zoom"

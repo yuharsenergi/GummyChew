@@ -1,5 +1,6 @@
 import {Check, Copy, Github, HardDrive, X} from 'lucide-react';
 import {useState} from 'react';
+import {copyTextToClipboard} from '../utils/shareLink';
 
 interface AboutModalProps {
   open: boolean;
@@ -11,10 +12,12 @@ export function AboutModal({open, onClose}: AboutModalProps) {
 
   if (!open) return null;
 
-  const handleCopyHandle = () => {
-    navigator.clipboard?.writeText('https://github.com/yuharsenergi/GummyChew').catch(() => {});
-    setCopied(true);
-    window.setTimeout(() => setCopied(false), 1500);
+  const handleCopyHandle = async () => {
+    const ok = await copyTextToClipboard('https://github.com/yuharsenergi/GummyChew');
+    if (ok) {
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1500);
+    }
   };
 
   return (
@@ -46,9 +49,9 @@ export function AboutModal({open, onClose}: AboutModalProps) {
             <img
               src="/icon.svg"
               alt="MarkDock logo"
-              className="h-12 w-12 rounded-lg border border-theme"
+              className="h-12 w-12 rounded-lg border border-theme shrink-0"
             />
-            <div>
+            <div className="min-w-0">
               <div className="text-base font-bold tracking-tight text-primary">MarkDock</div>
               <div className="text-xs text-muted">
                 Offline Markdown Studio · Multi-Tab Workbench
@@ -60,31 +63,33 @@ export function AboutModal({open, onClose}: AboutModalProps) {
             A browser-based Markdown editor and live preview built to run <strong>100% offline</strong> with zero external internet requests. All documents, version history, and theme preferences stay stored locally inside <span className="font-mono">localStorage</span> and your browser&apos;s Service Worker cache.
           </p>
 
-          <div className="rounded-md border border-theme bg-canvas p-3.5">
-            <div className="flex items-center gap-2 text-[11px] font-medium text-muted">
-              <Github className="h-3.5 w-3.5" />
-              Author Credit
-            </div>
-            <div className="mt-2 flex items-center justify-between gap-3">
-              <div>
-                <div className="text-sm font-semibold text-primary">GummyChew</div>
-                <a
-                  href="https://github.com/yuharsenergi/GummyChew"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="font-mono text-xs text-accent hover:underline"
-                >
-                  github.com/yuharsenergi/GummyChew
-                </a>
+          <div className="rounded-md border border-theme bg-canvas p-3.5 overflow-hidden">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-[11px] font-medium text-muted">
+                <Github className="h-3.5 w-3.5 shrink-0" />
+                Author Credit
               </div>
               <button
                 type="button"
                 onClick={handleCopyHandle}
-                className="inline-flex items-center gap-1.5 rounded-md border border-theme bg-elevated px-2.5 py-1.5 text-xs font-medium text-primary hover:bg-active transition-colors cursor-pointer whitespace-nowrap"
+                className="inline-flex shrink-0 items-center gap-1.5 rounded-md border border-theme bg-elevated px-2.5 py-1 text-xs font-medium text-primary hover:bg-active transition-colors cursor-pointer whitespace-nowrap"
               >
                 {copied ? <Check className="h-3.5 w-3.5 text-emerald-500" /> : <Copy className="h-3.5 w-3.5" />}
                 {copied ? 'Copied' : 'Copy'}
               </button>
+            </div>
+            <div className="mt-1.5 min-w-0">
+              <div className="text-sm font-semibold text-primary">GummyChew</div>
+              <div className="mt-0.5 w-full overflow-x-auto pb-0.5">
+                <a
+                  href="https://github.com/yuharsenergi/GummyChew"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-block whitespace-nowrap font-mono text-xs text-accent hover:underline"
+                >
+                  github.com/yuharsenergi/GummyChew
+                </a>
+              </div>
             </div>
           </div>
 

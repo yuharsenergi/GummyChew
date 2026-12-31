@@ -1,6 +1,6 @@
 import {DEFAULT_THEME_CONFIG} from '../data/themes';
 import {createInitialTabs} from '../data/starterDocs';
-import {HistoryEntry, MarkdownTab, ThemeConfig, ViewMode} from '../types/workspace';
+import {AutoSaveConfig, HistoryEntry, MarkdownTab, SplitDirection, ThemeConfig, ViewMode} from '../types/workspace';
 
 const STORAGE_KEYS = {
   TABS: 'markdock:v3:tabs',
@@ -10,8 +10,36 @@ const STORAGE_KEYS = {
   VIEW_MODE: 'markdock:v2:viewMode',
   SIDEBAR_OPEN: 'markdock:v3:sidebarOpen',
   SPLIT_RATIO: 'markdock:v2:splitRatio',
+  SPLIT_DIRECTION: 'markdock:v3:splitDirection',
   LAST_SYNC: 'markdock:v2:lastSync',
+  AUTOSAVE: 'markdock:v3:autosave',
 } as const;
+
+export const DEFAULT_AUTO_SAVE_CONFIG: AutoSaveConfig = {
+  enabled: false,
+  intervalMinutes: 1,
+};
+
+export function getHistoryFileKey(entry: {
+  sourceFileName?: string;
+  title: string;
+}): string {
+  const key = (entry.sourceFileName || entry.title || '').trim().toLowerCase();
+  return key || entry.title.toLowerCase();
+}
+
+export function deduplicateHistoryEntries(entries: HistoryEntry[]): HistoryEntry[] {
+  const sorted = [...entries].sort((a, b) => (b.savedAt || 0) - (a.savedAt || 0));
+  const seen = new Set<string>();
+  const result: HistoryEntry[] = [];
+  for (const item of sorted) {
+    const key = getHistoryFileKey(item);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    result.push(item);
+  }
+  return result.slice(0, 80);
+}
 
 export interface WorkspaceBackup {
   app: 'MarkDock';
@@ -75,18 +103,21 @@ export function saveActiveTabId(id: string): void {
 
 export function loadHistory(): HistoryEntry[] {
   const stored = safeParse<HistoryEntry[]>(localStorage.getItem(STORAGE_KEYS.HISTORY), []);
-  return Array.isArray(stored) ? stored : [];
+  return Array.isArray(stored) ? deduplicateHistoryEntries(stored) : [];
 }
 
 export function saveHistory(entries: HistoryEntry[]): void {
   try {
-    // Cap history at 80 snapshots to stay well within localStorage quota
-    const capped = entries.slice(0, 80);
+    // Keep one latest snapshot per unique file (capped at 80 files)
+    const capped = deduplicateHistoryEntries(entries);
     localStorage.setItem(STORAGE_KEYS.HISTORY, JSON.stringify(capped));
   } catch {
     // Fallback: shrink history if storage is tight
     try {
-      localStorage.setItem(STORAGE_KEYS.HISTORY, JSON.stringify(entries.slice(0, 25)));
+      localStorage.setItem(
+        STORAGE_KEYS.HISTORY,
+        JSON.stringify(deduplicateHistoryEntries(entries).slice(0, 25))
+      );
     } catch {
       // ignore
     }
@@ -95,10 +126,42 @@ export function saveHistory(entries: HistoryEntry[]): void {
 
 export function loadThemeConfig(): ThemeConfig {
   const stored = safeParse<Partial<ThemeConfig>>(localStorage.getItem(STORAGE_KEYS.THEME), {});
+  const legacyZoom =
+    typeof stored.zoom === 'number' && Number.isFinite(stored.zoom) ? stored.zoom : 100;
   return {
     ...DEFAULT_THEME_CONFIG,
     ...stored,
+    editorZoom:
+      typeof stored.editorZoom === 'number' && Number.isFinite(stored.editorZoom)
+        ? Math.min(200, Math.max(70, stored.editorZoom))
+        : Math.min(200, Math.max(70, legacyZoom)),
+    previewZoom:
+      typeof stored.previewZoom === 'number' && Number.isFinite(stored.previewZoom)
+        ? Math.min(200, Math.max(70, stored.previewZoom))
+        : Math.min(200, Math.max(70, legacyZoom)),
   };
+}
+
+export function loadAutoSaveConfig(): AutoSaveConfig {
+  const stored = safeParse<Partial<AutoSaveConfig>>(localStorage.getItem(STORAGE_KEYS.AUTOSAVE), {});
+  const interval = Number(stored.intervalMinutes);
+  const validInterval =
+    interval >= 1 && interval <= 5
+      ? (Math.round(interval) as 1 | 2 | 3 | 4 | 5)
+      : DEFAULT_AUTO_SAVE_CONFIG.intervalMinutes;
+  return {
+    enabled:
+      typeof stored.enabled === 'boolean' ? stored.enabled : DEFAULT_AUTO_SAVE_CONFIG.enabled,
+    intervalMinutes: validInterval,
+  };
+}
+
+export function saveAutoSaveConfig(config: AutoSaveConfig): void {
+  try {
+    localStorage.setItem(STORAGE_KEYS.AUTOSAVE, JSON.stringify(config));
+  } catch {
+    // ignore
+  }
 }
 
 export function saveThemeConfig(config: ThemeConfig): void {
@@ -150,6 +213,22 @@ export function loadSplitRatio(): number {
 export function saveSplitRatio(ratio: number): void {
   try {
     localStorage.setItem(STORAGE_KEYS.SPLIT_RATIO, String(Math.round(ratio * 10) / 10));
+  } catch {
+    // ignore
+  }
+}
+
+export function loadSplitDirection(): SplitDirection {
+  const stored = localStorage.getItem(STORAGE_KEYS.SPLIT_DIRECTION);
+  if (stored === 'vertical' || stored === 'horizontal') {
+    return stored;
+  }
+  return 'horizontal';
+}
+
+export function saveSplitDirection(direction: SplitDirection): void {
+  try {
+    localStorage.setItem(STORAGE_KEYS.SPLIT_DIRECTION, direction);
   } catch {
     // ignore
   }

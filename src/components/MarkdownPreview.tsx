@@ -117,7 +117,7 @@ export const MarkdownPreview = forwardRef<MarkdownPreviewHandle, MarkdownPreview
           <article
             className="md-prose"
             style={{
-              fontSize: `${Math.round(themeConfig.previewFontSize * ((themeConfig.zoom || 100) / 100) * 10) / 10}px`,
+              fontSize: `${Math.round(themeConfig.previewFontSize * ((themeConfig.previewZoom || 100) / 100) * 10) / 10}px`,
               lineHeight: themeConfig.lineHeight,
               fontFamily: FONT_FAMILY_MAP[themeConfig.previewFontFamily],
             }}

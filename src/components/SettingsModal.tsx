@@ -1,5 +1,7 @@
-import {Download, FileX2, Keyboard, Palette, Trash2, X} from 'lucide-react';
+import {Columns2, Download, FileX2, Keyboard, Palette, Rows2, Trash2, X} from 'lucide-react';
 import {useMemo} from 'react';
+import {markdockConfig} from '../../markdock.config.ts';
+import {AutoSaveConfig, SplitDirection} from '../types/workspace';
 import {PlantUmlConfig} from '../utils/plantuml';
 import {getLocalStorageUsageBytes} from '../utils/storage';
 
@@ -7,6 +9,10 @@ interface SettingsModalProps {
   open: boolean;
   tabCount: number;
   historyCount: number;
+  splitDirection: SplitDirection;
+  onChangeSplitDirection: (next: SplitDirection) => void;
+  autoSaveConfig: AutoSaveConfig;
+  onChangeAutoSave: (next: AutoSaveConfig) => void;
   plantUmlConfig: PlantUmlConfig;
   onChangePlantUml: (next: PlantUmlConfig) => void;
   onExportBackup: () => void;
@@ -16,6 +22,8 @@ interface SettingsModalProps {
   onRequestResetAll: () => void;
   onClose: () => void;
 }
+
+const AUTOSAVE_INTERVALS: Array<1 | 2 | 3 | 4 | 5> = [1, 2, 3, 4, 5];
 
 function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
@@ -28,6 +36,10 @@ export function SettingsModal({
   open,
   tabCount,
   historyCount,
+  splitDirection,
+  onChangeSplitDirection,
+  autoSaveConfig,
+  onChangeAutoSave,
   plantUmlConfig,
   onChangePlantUml,
   onExportBackup,
@@ -98,14 +110,94 @@ export function SettingsModal({
             </button>
           </div>
 
+          {/* Split View Layout */}
+          <div className="rounded-md border border-theme bg-canvas p-3.5 space-y-2.5">
+            <div>
+              <div className="text-xs font-semibold text-primary">Split View Layout</div>
+              <div className="text-[11px] text-muted">
+                Choose how the editor and preview panes are arranged.
+              </div>
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => onChangeSplitDirection('horizontal')}
+                className={`flex items-center justify-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                  splitDirection === 'horizontal'
+                    ? 'border-[var(--accent)] bg-accent-soft text-accent'
+                    : 'border-theme bg-surface text-secondary hover:bg-elevated hover:text-primary'
+                }`}
+              >
+                <Columns2 className="h-3.5 w-3.5 shrink-0" />
+                Left &amp; Right
+              </button>
+              <button
+                type="button"
+                onClick={() => onChangeSplitDirection('vertical')}
+                className={`flex items-center justify-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                  splitDirection === 'vertical'
+                    ? 'border-[var(--accent)] bg-accent-soft text-accent'
+                    : 'border-theme bg-surface text-secondary hover:bg-elevated hover:text-primary'
+                }`}
+              >
+                <Rows2 className="h-3.5 w-3.5 shrink-0" />
+                Top &amp; Bottom
+              </button>
+            </div>
+          </div>
+
+          {/* Auto-Save Configuration */}
+          <div className="rounded-md border border-theme bg-canvas p-3.5 space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <div className="text-xs font-semibold text-primary">Auto-Save</div>
+                <div className="text-[11px] text-muted">
+                  Periodically save active changes to local cache.
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() =>
+                  onChangeAutoSave({...autoSaveConfig, enabled: !autoSaveConfig.enabled})
+                }
+                className={`rounded-md border px-2.5 py-1 text-[11px] font-medium transition-colors cursor-pointer ${
+                  autoSaveConfig.enabled
+                    ? 'border-[var(--accent)] bg-accent-soft text-accent'
+                    : 'border-theme bg-elevated text-secondary hover:text-primary'
+                }`}
+              >
+                {autoSaveConfig.enabled ? 'Enabled' : 'Disabled'}
+              </button>
+            </div>
+
+            {autoSaveConfig.enabled && (
+              <div className="flex items-center justify-between gap-2 pt-1">
+                <span className="text-[11px] text-secondary">Interval</span>
+                <div className="grid grid-cols-5 gap-1 rounded-md border border-theme bg-surface p-0.5">
+                  {AUTOSAVE_INTERVALS.map((mins) => (
+                    <button
+                      key={mins}
+                      type="button"
+                      onClick={() => onChangeAutoSave({...autoSaveConfig, intervalMinutes: mins})}
+                      className={`rounded px-2 py-0.5 font-mono text-[11px] transition-colors cursor-pointer tabular-nums ${
+                        autoSaveConfig.intervalMinutes === mins
+                          ? 'bg-elevated text-primary font-medium'
+                          : 'text-muted hover:text-primary'
+                      }`}
+                    >
+                      {mins}m
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+
           {/* Self-Hosted PlantUML Server */}
           <div className="rounded-md border border-theme bg-canvas p-3.5 space-y-2.5">
             <div className="flex items-center justify-between gap-2">
               <div>
                 <div className="text-xs font-semibold text-primary">PlantUML Server</div>
-                <div className="text-[11px] text-muted">
-                  Defaults from <span className="font-mono">markdock.config.ts</span>
-                </div>
               </div>
               <button
                 type="button"
@@ -131,7 +223,7 @@ export function SettingsModal({
                   onChange={(e) =>
                     onChangePlantUml({...plantUmlConfig, serverUrl: e.target.value})
                   }
-                  placeholder="https://plantuml.myhosting.com"
+                  placeholder={markdockConfig.plantuml.serverUrl}
                   className="w-full rounded-md border border-theme bg-surface px-2.5 py-1.5 font-mono text-xs text-primary placeholder:text-muted focus:border-[var(--accent)] focus:outline-none"
                 />
               </label>
@@ -166,12 +258,14 @@ export function SettingsModal({
                 {formatBytes(storageBytes)}
               </span>
             </div>
-            <div className="mt-2 flex items-center gap-3 text-xs text-secondary tabular-nums">
+            <div className="mt-2 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-secondary tabular-nums">
               <span>{tabCount} open tabs</span>
               <span aria-hidden="true" className="text-muted">·</span>
-              <span>{historyCount} history snapshots</span>
+              <span>{historyCount} cached files</span>
               <span aria-hidden="true" className="text-muted">·</span>
-              <span>Auto-save 1m</span>
+              <span>
+                Auto-save {autoSaveConfig.enabled ? `${autoSaveConfig.intervalMinutes}m` : 'off'}
+              </span>
             </div>
             <button
               type="button"
@@ -196,7 +290,7 @@ export function SettingsModal({
                   onClose();
                   onRequestClearTabsOnly();
                 }}
-                className="inline-flex w-full items-center justify-center gap-1.5 rounded-md border border-amber-500/45 bg-canvas px-3 py-1.5 text-xs font-medium text-amber-500 hover:bg-amber-500/10 transition-colors cursor-pointer"
+                className="inline-flex w-full items-center justify-center gap-1.5 rounded-md border border-amber-500/45 bg-canvas px-3 py-1.5 text-xs font-medium text-amber-600 dark:text-amber-400 hover:bg-amber-500/10 transition-colors cursor-pointer"
               >
                 <FileX2 className="h-3.5 w-3.5" />
                 Clear Data Only

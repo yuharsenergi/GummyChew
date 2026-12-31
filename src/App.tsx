@@ -53,10 +53,12 @@ import {createInitialTabs} from './data/starterDocs';
 import {DEFAULT_THEME_CONFIG, applyThemeToDocument} from './data/themes';
 import {useOnlineStatus} from './hooks/usePWAInstall';
 import {
+  AutoSaveConfig,
   CursorStats,
   HistoryEntry,
   MarkdownTab,
   PdfExportOptions,
+  SplitDirection,
   ThemeConfig,
   ViewMode,
 } from './types/workspace';
@@ -72,7 +74,9 @@ import {renderMarkdownToSafeHtml} from './utils/markdown';
 import {
   PlantUmlConfig,
   clearPlantUmlConfig,
+  fetchRuntimePlantUmlDefaults,
   getDefaultPlantUmlConfig,
+  hasSavedPlantUmlConfig,
   loadPlantUmlConfig,
   savePlantUmlConfig,
 } from './utils/plantuml';
@@ -85,22 +89,28 @@ import {
   updateShortShare,
 } from './utils/shareLink';
 import {
+  DEFAULT_AUTO_SAVE_CONFIG,
   WorkspaceBackup,
   clearSessionAndCache,
   clearTabsAndHistoryOnly,
   countDocumentStats,
   createBackupObject,
+  getHistoryFileKey,
   hasSavedSession,
   loadActiveTabId,
+  loadAutoSaveConfig,
   loadHistory,
   loadSidebarOpen,
+  loadSplitDirection,
   loadSplitRatio,
   loadTabs,
   loadThemeConfig,
   loadViewMode,
   saveActiveTabId,
+  saveAutoSaveConfig,
   saveHistory,
   saveSidebarOpen,
+  saveSplitDirection,
   saveSplitRatio,
   saveTabs,
   saveThemeConfig,
@@ -140,10 +150,12 @@ export default function App() {
   );
   const [history, setHistory] = useState<HistoryEntry[]>(() => loadHistory());
   const [themeConfig, setThemeConfig] = useState<ThemeConfig>(() => loadThemeConfig());
+  const [autoSaveConfig, setAutoSaveConfig] = useState<AutoSaveConfig>(() => loadAutoSaveConfig());
   const [plantUmlConfig, setPlantUmlConfig] = useState<PlantUmlConfig>(() => loadPlantUmlConfig());
   const [viewMode, setViewMode] = useState<ViewMode>(() => loadViewMode());
   const [sidebarOpen, setSidebarOpen] = useState<boolean>(() => loadSidebarOpen());
   const [splitRatio, setSplitRatio] = useState<number>(() => loadSplitRatio());
+  const [splitDirection, setSplitDirection] = useState<SplitDirection>(() => loadSplitDirection());
 
   const [editingTabId, setEditingTabId] = useState<string | null>(null);
   const [editingTabTitle, setEditingTabTitle] = useState<string>('');
@@ -233,9 +245,31 @@ export default function App() {
   }, [themeConfig, isShareMode]);
 
   // Persist PlantUML configuration (editor mode only)
+  const plantUmlUserEditedRef = useRef<boolean>(hasSavedPlantUmlConfig());
   useEffect(() => {
-    if (!isShareMode) savePlantUmlConfig(plantUmlConfig);
+    if (!isShareMode && plantUmlUserEditedRef.current) {
+      savePlantUmlConfig(plantUmlConfig);
+    }
   }, [plantUmlConfig, isShareMode]);
+
+  // Pull runtime defaults from host markdock.config.ts / .env via /api/config when no local override exists
+  useEffect(() => {
+    if (isShareMode || plantUmlUserEditedRef.current) return;
+    let cancelled = false;
+    fetchRuntimePlantUmlDefaults().then((runtimeDefaults) => {
+      if (!cancelled && runtimeDefaults && !plantUmlUserEditedRef.current) {
+        setPlantUmlConfig(runtimeDefaults);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [isShareMode]);
+
+  // Persist auto-save preference
+  useEffect(() => {
+    if (!isShareMode) saveAutoSaveConfig(autoSaveConfig);
+  }, [autoSaveConfig, isShareMode]);
 
   // Persist layout state (editor mode only)
   useEffect(() => {
@@ -253,6 +287,9 @@ export default function App() {
   useEffect(() => {
     if (!isShareMode) saveSplitRatio(splitRatio);
   }, [splitRatio, isShareMode]);
+  useEffect(() => {
+    if (!isShareMode) saveSplitDirection(splitDirection);
+  }, [splitDirection, isShareMode]);
 
   // Gentle debounced draft persistence to localStorage (editor mode only)
   useEffect(() => {
@@ -275,28 +312,35 @@ export default function App() {
     return () => window.removeEventListener('beforeunload', onBeforeUnload);
   }, [tabs, activeTabId, history, isShareMode]);
 
-  // Record history snapshot helper
+  // Record or update a single deduplicated history entry per file
   const pushHistoryEntry = useCallback(
     (tab: MarkdownTab, reason: HistoryEntry['reason']) => {
       const stats = countDocumentStats(tab.content);
-      const entry: HistoryEntry = {
-        id: makeId('hist'),
-        tabId: tab.id,
-        title: tab.title,
-        content: tab.content,
-        savedAt: Date.now(),
-        reason,
-        wordCount: stats.words,
-        charCount: stats.chars,
-      };
-      setHistory((prev) => [entry, ...prev].slice(0, 80));
+      const fileKey = getHistoryFileKey(tab);
+      setHistory((prev) => {
+        const existing = prev.find((item) => getHistoryFileKey(item) === fileKey);
+        const entry: HistoryEntry = {
+          id: existing?.id || makeId('hist'),
+          tabId: tab.id,
+          title: tab.title,
+          content: tab.content,
+          savedAt: Date.now(),
+          reason,
+          wordCount: stats.words,
+          charCount: stats.chars,
+          sourceFileName: tab.sourceFileName || existing?.sourceFileName,
+        };
+        const rest = prev.filter((item) => getHistoryFileKey(item) !== fileKey);
+        return [entry, ...rest].slice(0, 80);
+      });
     },
     []
   );
 
-  // Periodic auto-save snapshot (every 1 minute if active tab has unsaved changes)
+  // Configurable periodic auto-save (OFF by default; 1–5 minutes when enabled)
   useEffect(() => {
-    if (isShareMode) return;
+    if (isShareMode || !autoSaveConfig.enabled) return;
+    const intervalMs = autoSaveConfig.intervalMinutes * 60_000;
     const interval = window.setInterval(() => {
       const current = tabs.find((t) => t.id === activeTabId);
       if (!current || !current.isDirty) return;
@@ -304,16 +348,15 @@ export default function App() {
       if (sig === lastAutoSnapshotRef.current) return;
       lastAutoSnapshotRef.current = sig;
       const now = Date.now();
-      setTabs((prev) =>
-        prev.map((t) =>
-          t.id === current.id ? {...t, isDirty: false, lastSavedAt: now} : t
-        )
+      const updatedTabs = tabs.map((t) =>
+        t.id === current.id ? {...t, isDirty: false, lastSavedAt: now} : t
       );
+      setTabs(updatedTabs);
       pushHistoryEntry({...current, lastSavedAt: now}, 'auto');
-      saveTabs(tabs.map((t) => (t.id === current.id ? {...t, isDirty: false, lastSavedAt: now} : t)));
-    }, 60000);
+      saveTabs(updatedTabs);
+    }, intervalMs);
     return () => window.clearInterval(interval);
-  }, [tabs, activeTabId, pushHistoryEntry, isShareMode]);
+  }, [tabs, activeTabId, pushHistoryEntry, isShareMode, autoSaveConfig.enabled, autoSaveConfig.intervalMinutes]);
 
   const handleContentChange = useCallback(
     (value: string) => {
@@ -457,6 +500,13 @@ export default function App() {
     (entry: HistoryEntry, mode: 'newTab' | 'replaceCurrent') => {
       const now = Date.now();
       if (mode === 'newTab') {
+        const key = getHistoryFileKey(entry);
+        const alreadyOpen = tabs.find((t) => getHistoryFileKey(t) === key);
+        if (alreadyOpen) {
+          setActiveTabId(alreadyOpen.id);
+          showToast(`Switched to "${alreadyOpen.title}".`);
+          return;
+        }
         const newTab: MarkdownTab = {
           id: makeId('tab'),
           title: entry.title,
@@ -465,10 +515,11 @@ export default function App() {
           createdAt: now,
           updatedAt: now,
           lastSavedAt: now,
+          sourceFileName: entry.sourceFileName,
         };
         setTabs((prev) => [...prev, newTab]);
         setActiveTabId(newTab.id);
-        showToast(`Opened "${entry.title}" in a new tab.`);
+        showToast(`Opened "${entry.title}".`);
       } else {
         setTabs((prev) =>
           prev.map((t) =>
@@ -480,7 +531,7 @@ export default function App() {
         showToast('Active tab content restored from history.');
       }
     },
-    [activeTabId, showToast]
+    [activeTabId, tabs, showToast]
   );
 
   const handleExportBackup = useCallback(() => {
@@ -540,28 +591,65 @@ export default function App() {
     );
   };
 
-  const currentZoom = themeConfig.zoom || 100;
+  const currentEditorZoom = themeConfig.editorZoom || 100;
+  const currentPreviewZoom = themeConfig.previewZoom || 100;
+
+  const handleEditorZoomIn = useCallback(() => {
+    setThemeConfig((prev) => ({
+      ...prev,
+      editorZoom: Math.min(200, (prev.editorZoom || 100) + 10),
+    }));
+  }, []);
+
+  const handleEditorZoomOut = useCallback(() => {
+    setThemeConfig((prev) => ({
+      ...prev,
+      editorZoom: Math.max(70, (prev.editorZoom || 100) - 10),
+    }));
+  }, []);
+
+  const handleEditorZoomReset = useCallback(() => {
+    setThemeConfig((prev) => ({
+      ...prev,
+      editorZoom: 100,
+    }));
+  }, []);
+
+  const handlePreviewZoomIn = useCallback(() => {
+    setThemeConfig((prev) => ({
+      ...prev,
+      previewZoom: Math.min(200, (prev.previewZoom || 100) + 10),
+    }));
+  }, []);
+
+  const handlePreviewZoomOut = useCallback(() => {
+    setThemeConfig((prev) => ({
+      ...prev,
+      previewZoom: Math.max(70, (prev.previewZoom || 100) - 10),
+    }));
+  }, []);
+
+  const handlePreviewZoomReset = useCallback(() => {
+    setThemeConfig((prev) => ({
+      ...prev,
+      previewZoom: 100,
+    }));
+  }, []);
 
   const handleZoomIn = useCallback(() => {
-    setThemeConfig((prev) => ({
-      ...prev,
-      zoom: Math.min(200, (prev.zoom || 100) + 10),
-    }));
-  }, []);
+    if (viewMode === 'preview') handlePreviewZoomIn();
+    else handleEditorZoomIn();
+  }, [viewMode, handlePreviewZoomIn, handleEditorZoomIn]);
 
   const handleZoomOut = useCallback(() => {
-    setThemeConfig((prev) => ({
-      ...prev,
-      zoom: Math.max(70, (prev.zoom || 100) - 10),
-    }));
-  }, []);
+    if (viewMode === 'preview') handlePreviewZoomOut();
+    else handleEditorZoomOut();
+  }, [viewMode, handlePreviewZoomOut, handleEditorZoomOut]);
 
   const handleZoomReset = useCallback(() => {
-    setThemeConfig((prev) => ({
-      ...prev,
-      zoom: 100,
-    }));
-  }, []);
+    if (viewMode === 'preview') handlePreviewZoomReset();
+    else handleEditorZoomReset();
+  }, [viewMode, handlePreviewZoomReset, handleEditorZoomReset]);
 
   // Global keyboard shortcuts (workspace-level)
   useEffect(() => {
@@ -620,14 +708,20 @@ export default function App() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [activeTab, handleCloseTab, handleNewTab, handleSaveActive, handleZoomIn, handleZoomOut, handleZoomReset]);
 
-  // Split pane pointer drag resize
+  // Split pane pointer drag resize (horizontal or vertical)
   useEffect(() => {
     const onPointerMove = (e: PointerEvent) => {
       if (!isResizingRef.current || !splitContainerRef.current) return;
       const rect = splitContainerRef.current.getBoundingClientRect();
-      if (rect.width <= 0) return;
-      const pct = ((e.clientX - rect.left) / rect.width) * 100;
-      setSplitRatio(Math.min(76, Math.max(24, pct)));
+      if (splitDirection === 'vertical') {
+        if (rect.height <= 0) return;
+        const pct = ((e.clientY - rect.top) / rect.height) * 100;
+        setSplitRatio(Math.min(76, Math.max(24, pct)));
+      } else {
+        if (rect.width <= 0) return;
+        const pct = ((e.clientX - rect.left) / rect.width) * 100;
+        setSplitRatio(Math.min(76, Math.max(24, pct)));
+      }
     };
     const onPointerUp = () => {
       if (isResizingRef.current) {
@@ -642,11 +736,11 @@ export default function App() {
       window.removeEventListener('pointermove', onPointerMove);
       window.removeEventListener('pointerup', onPointerUp);
     };
-  }, []);
+  }, [splitDirection]);
 
   const handleStartResize = () => {
     isResizingRef.current = true;
-    document.body.style.cursor = 'col-resize';
+    document.body.style.cursor = splitDirection === 'vertical' ? 'row-resize' : 'col-resize';
     document.body.style.userSelect = 'none';
   };
 
@@ -1034,14 +1128,23 @@ export default function App() {
             </div>
 
             {/* Editor + Preview Resizable Workbench */}
-            <div ref={splitContainerRef} className="relative flex min-h-0 flex-1 overflow-hidden">
+            <div
+              ref={splitContainerRef}
+              className={`relative flex min-h-0 flex-1 overflow-hidden ${
+                viewMode === 'split' && splitDirection === 'vertical' ? 'flex-col' : 'flex-row'
+              }`}
+            >
               {/* Editor Pane */}
               {viewMode !== 'preview' && (
                 <section
-                  className="flex min-w-0 flex-col overflow-hidden"
-                  style={{
-                    width: viewMode === 'split' ? `${splitRatio}%` : '100%',
-                  }}
+                  className="flex min-h-0 min-w-0 flex-col overflow-hidden"
+                  style={
+                    viewMode === 'split'
+                      ? splitDirection === 'vertical'
+                        ? {height: `${splitRatio}%`, width: '100%'}
+                        : {width: `${splitRatio}%`, height: '100%'}
+                      : {width: '100%', height: '100%'}
+                  }
                 >
                   {/* Compact Markdown Formatting Bar */}
                   <div className="flex h-8 shrink-0 items-center justify-between gap-2 border-b border-theme-subtle bg-surface/40 px-2.5 overflow-x-auto select-none">
@@ -1169,43 +1272,43 @@ export default function App() {
 
                       <span aria-hidden="true" className="mx-1 h-4 w-px bg-[var(--border-color)]" />
 
-                      {/* Inline Zoom Controls (mobile-friendly) */}
+                      {/* Editor Zoom Controls */}
                       <button
                         type="button"
-                        onClick={handleZoomOut}
-                        disabled={currentZoom <= 70}
+                        onClick={handleEditorZoomOut}
+                        disabled={currentEditorZoom <= 70}
                         className="rounded p-1 text-secondary hover:bg-elevated hover:text-primary disabled:opacity-35 disabled:cursor-not-allowed transition-colors cursor-pointer"
-                        title="Zoom Out (Ctrl+-)"
-                        aria-label="Zoom out"
+                        title="Editor Zoom Out (Ctrl+-)"
+                        aria-label="Editor zoom out"
                       >
                         <ZoomOut className="h-3.5 w-3.5" />
                       </button>
                       <button
                         type="button"
-                        onClick={handleZoomReset}
+                        onClick={handleEditorZoomReset}
                         className="min-w-[38px] rounded px-1 py-0.5 text-center font-mono text-[11px] tabular-nums text-secondary hover:bg-elevated hover:text-primary transition-colors cursor-pointer"
-                        title="Reset Zoom to 100% (Ctrl+0)"
-                        aria-label={`Current zoom ${currentZoom}%, click to reset`}
+                        title="Reset Editor Zoom to 100% (Ctrl+0)"
+                        aria-label={`Current editor zoom ${currentEditorZoom}%, click to reset`}
                       >
-                        {currentZoom}%
+                        {currentEditorZoom}%
                       </button>
                       <button
                         type="button"
-                        onClick={handleZoomIn}
-                        disabled={currentZoom >= 200}
+                        onClick={handleEditorZoomIn}
+                        disabled={currentEditorZoom >= 200}
                         className="rounded p-1 text-secondary hover:bg-elevated hover:text-primary disabled:opacity-35 disabled:cursor-not-allowed transition-colors cursor-pointer"
-                        title="Zoom In (Ctrl++)"
-                        aria-label="Zoom in"
+                        title="Editor Zoom In (Ctrl++)"
+                        aria-label="Editor zoom in"
                       >
                         <ZoomIn className="h-3.5 w-3.5" />
                       </button>
                       <button
                         type="button"
-                        onClick={handleZoomReset}
-                        disabled={currentZoom === 100}
+                        onClick={handleEditorZoomReset}
+                        disabled={currentEditorZoom === 100}
                         className="rounded p-1 text-secondary hover:bg-elevated hover:text-primary disabled:opacity-35 disabled:cursor-not-allowed transition-colors cursor-pointer"
-                        title="Reset Zoom (100%)"
-                        aria-label="Reset zoom"
+                        title="Reset Editor Zoom (100%)"
+                        aria-label="Reset editor zoom"
                       >
                         <RotateCcw className="h-3.5 w-3.5" />
                       </button>
@@ -1246,69 +1349,75 @@ export default function App() {
               {viewMode === 'split' && (
                 <div
                   role="separator"
-                  aria-orientation="vertical"
+                  aria-orientation={splitDirection === 'vertical' ? 'horizontal' : 'vertical'}
                   aria-label="Resize pane"
                   onPointerDown={handleStartResize}
-                  className="w-[5px] shrink-0 cursor-col-resize border-x border-theme bg-surface hover:bg-[var(--accent)]/40 transition-colors"
+                  className={
+                    splitDirection === 'vertical'
+                      ? 'h-[5px] w-full shrink-0 cursor-row-resize border-y border-theme bg-surface hover:bg-[var(--accent)]/40 transition-colors'
+                      : 'w-[5px] shrink-0 cursor-col-resize border-x border-theme bg-surface hover:bg-[var(--accent)]/40 transition-colors'
+                  }
                 />
               )}
 
               {/* Preview Pane */}
               {viewMode !== 'editor' && (
                 <section
-                  className="flex min-w-0 flex-col overflow-hidden"
-                  style={{
-                    width: viewMode === 'split' ? `${100 - splitRatio}%` : '100%',
-                  }}
+                  className="flex min-h-0 min-w-0 flex-col overflow-hidden"
+                  style={
+                    viewMode === 'split'
+                      ? splitDirection === 'vertical'
+                        ? {height: `${100 - splitRatio}%`, width: '100%'}
+                        : {width: `${100 - splitRatio}%`, height: '100%'}
+                      : {width: '100%', height: '100%'}
+                  }
                 >
                   <div className="flex h-8 shrink-0 items-center justify-between gap-2 border-b border-theme-subtle bg-surface/40 px-3 select-none">
                     <span className="text-[11px] font-medium text-muted whitespace-nowrap">
                       Live Preview
                     </span>
                     <div className="flex items-center gap-1 shrink-0">
-                      {viewMode === 'preview' && (
-                        <>
-                          <button
-                            type="button"
-                            onClick={handleZoomOut}
-                            disabled={currentZoom <= 70}
-                            className="rounded p-1 text-secondary hover:bg-elevated hover:text-primary disabled:opacity-35 disabled:cursor-not-allowed transition-colors cursor-pointer"
-                            title="Zoom Out (Ctrl+-)"
-                            aria-label="Zoom out"
-                          >
-                            <ZoomOut className="h-3.5 w-3.5" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={handleZoomReset}
-                            className="min-w-[38px] rounded px-1 py-0.5 text-center font-mono text-[11px] tabular-nums text-secondary hover:bg-elevated hover:text-primary transition-colors cursor-pointer"
-                            title="Reset Zoom to 100% (Ctrl+0)"
-                          >
-                            {currentZoom}%
-                          </button>
-                          <button
-                            type="button"
-                            onClick={handleZoomIn}
-                            disabled={currentZoom >= 200}
-                            className="rounded p-1 text-secondary hover:bg-elevated hover:text-primary disabled:opacity-35 disabled:cursor-not-allowed transition-colors cursor-pointer"
-                            title="Zoom In (Ctrl++)"
-                            aria-label="Zoom in"
-                          >
-                            <ZoomIn className="h-3.5 w-3.5" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={handleZoomReset}
-                            disabled={currentZoom === 100}
-                            className="rounded p-1 text-secondary hover:bg-elevated hover:text-primary disabled:opacity-35 disabled:cursor-not-allowed transition-colors cursor-pointer"
-                            title="Reset Zoom (100%)"
-                            aria-label="Reset zoom"
-                          >
-                            <RotateCcw className="h-3.5 w-3.5" />
-                          </button>
-                          <span aria-hidden="true" className="mx-1 h-4 w-px bg-[var(--border-color)]" />
-                        </>
-                      )}
+                      {/* Preview Zoom Controls (independent from editor zoom) */}
+                      <button
+                        type="button"
+                        onClick={handlePreviewZoomOut}
+                        disabled={currentPreviewZoom <= 70}
+                        className="rounded p-1 text-secondary hover:bg-elevated hover:text-primary disabled:opacity-35 disabled:cursor-not-allowed transition-colors cursor-pointer"
+                        title="Preview Zoom Out"
+                        aria-label="Preview zoom out"
+                      >
+                        <ZoomOut className="h-3.5 w-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handlePreviewZoomReset}
+                        className="min-w-[38px] rounded px-1 py-0.5 text-center font-mono text-[11px] tabular-nums text-secondary hover:bg-elevated hover:text-primary transition-colors cursor-pointer"
+                        title="Reset Preview Zoom to 100%"
+                        aria-label={`Current preview zoom ${currentPreviewZoom}%, click to reset`}
+                      >
+                        {currentPreviewZoom}%
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handlePreviewZoomIn}
+                        disabled={currentPreviewZoom >= 200}
+                        className="rounded p-1 text-secondary hover:bg-elevated hover:text-primary disabled:opacity-35 disabled:cursor-not-allowed transition-colors cursor-pointer"
+                        title="Preview Zoom In"
+                        aria-label="Preview zoom in"
+                      >
+                        <ZoomIn className="h-3.5 w-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handlePreviewZoomReset}
+                        disabled={currentPreviewZoom === 100}
+                        className="rounded p-1 text-secondary hover:bg-elevated hover:text-primary disabled:opacity-35 disabled:cursor-not-allowed transition-colors cursor-pointer"
+                        title="Reset Preview Zoom (100%)"
+                        aria-label="Reset preview zoom"
+                      >
+                        <RotateCcw className="h-3.5 w-3.5" />
+                      </button>
+                      <span aria-hidden="true" className="mx-1 h-4 w-px bg-[var(--border-color)]" />
                       <button
                         type="button"
                         onClick={() => setThemeConfig((p) => ({...p, syncScroll: !p.syncScroll}))}
@@ -1565,8 +1674,15 @@ export default function App() {
         open={showSettingsModal}
         tabCount={tabs.length}
         historyCount={history.length}
+        splitDirection={splitDirection}
+        onChangeSplitDirection={setSplitDirection}
+        autoSaveConfig={autoSaveConfig}
+        onChangeAutoSave={setAutoSaveConfig}
         plantUmlConfig={plantUmlConfig}
-        onChangePlantUml={setPlantUmlConfig}
+        onChangePlantUml={(next) => {
+          plantUmlUserEditedRef.current = true;
+          setPlantUmlConfig(next);
+        }}
         onExportBackup={handleExportBackup}
         onOpenTheme={() => setShowThemeModal(true)}
         onOpenShortcuts={() => setShowShortcutsModal(true)}
@@ -1578,7 +1694,7 @@ export default function App() {
       <ConfirmModal
         open={showClearTabsConfirm}
         title="Clear Saved Tabs Only?"
-        message="All saved tabs and document history will be cleared and replaced with the default starter workspace. Your theme, font, zoom, and editor preferences will stay untouched."
+        message="All saved tabs and cached file history will be cleared and replaced with the default starter workspace. Your theme, custom colors, font, zoom, and editor preferences will stay untouched."
         confirmLabel="Clear Tabs"
         danger
         onConfirm={() => {
@@ -1597,22 +1713,30 @@ export default function App() {
       <ConfirmModal
         open={showClearCacheConfirm}
         title="Reset All & Clear Cache?"
-        message="This will clear everything—saved tabs, document history, theme/font/zoom preferences, layout state, and offline browser cache—and reset MarkDock to factory defaults."
+        message="This will clear everything—saved tabs, history, theme & custom colors, auto-save settings, zoom preferences, layout state, and offline browser cache—and reset MarkDock to factory defaults."
         confirmLabel="Reset All"
         danger
         onConfirm={async () => {
           setShowClearCacheConfirm(false);
           await clearSessionAndCache();
           clearPlantUmlConfig();
+          plantUmlUserEditedRef.current = false;
           const freshTabs = createInitialTabs();
           setTabs(freshTabs);
           setActiveTabId(freshTabs[0].id);
           setHistory([]);
           setThemeConfig(DEFAULT_THEME_CONFIG);
+          setAutoSaveConfig(DEFAULT_AUTO_SAVE_CONFIG);
           setPlantUmlConfig(getDefaultPlantUmlConfig());
+          fetchRuntimePlantUmlDefaults().then((runtimeDefaults) => {
+            if (runtimeDefaults && !plantUmlUserEditedRef.current) {
+              setPlantUmlConfig(runtimeDefaults);
+            }
+          });
           setViewMode('split');
           setSidebarOpen(false);
           setSplitRatio(50);
+          setSplitDirection('horizontal');
           lastAutoSnapshotRef.current = '';
           showToast('All data and browser cache reset to defaults.');
         }}

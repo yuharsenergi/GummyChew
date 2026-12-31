@@ -135,6 +135,38 @@ export function savePlantUmlConfig(config: PlantUmlConfig): void {
   }
 }
 
+export function hasSavedPlantUmlConfig(): boolean {
+  try {
+    return localStorage.getItem(PLANTUML_STORAGE_KEY) !== null;
+  } catch {
+    return false;
+  }
+}
+
+export async function fetchRuntimePlantUmlDefaults(): Promise<PlantUmlConfig | null> {
+  try {
+    const res = await fetch('/api/config', {cache: 'no-store'});
+    if (!res.ok) return null;
+    const data = (await res.json()) as {plantuml?: Partial<PlantUmlConfig>};
+    if (!data?.plantuml) return null;
+    const defaults = getDefaultPlantUmlConfig();
+    return {
+      enabled:
+        typeof data.plantuml.enabled === 'boolean' ? data.plantuml.enabled : defaults.enabled,
+      serverUrl:
+        typeof data.plantuml.serverUrl === 'string'
+          ? normalizeServerUrl(data.plantuml.serverUrl)
+          : defaults.serverUrl,
+      format:
+        data.plantuml.format === 'png' || data.plantuml.format === 'svg'
+          ? data.plantuml.format
+          : defaults.format,
+    };
+  } catch {
+    return null;
+  }
+}
+
 export function clearPlantUmlConfig(): void {
   try {
     localStorage.removeItem(PLANTUML_STORAGE_KEY);

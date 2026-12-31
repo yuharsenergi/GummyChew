@@ -1,16 +1,26 @@
 # ---- Stage 1: Install deps & build frontend bundle ----
-FROM node:22-alpine AS builder
+FROM node:26-alpine AS builder
 
 WORKDIR /app
 
 COPY package.json package-lock.json* ./
-RUN if [ -f package-lock.json ]; then npm ci; else npm install; fi
+# Keep host node_modules available for offline staging environments without internet.
+# Pass --build-arg OFFLINE_BUILD=true to skip npm install completely.
+COPY node_modules ./node_modules
+ARG OFFLINE_BUILD=false
+RUN if [ "$OFFLINE_BUILD" = "true" ]; then \
+      echo "Offline build: using host node_modules"; \
+    elif [ -f package-lock.json ]; then \
+      npm ci --no-audit --no-fund || echo "npm ci failed; falling back to host node_modules"; \
+    else \
+      npm install --no-audit --no-fund || echo "npm install failed; falling back to host node_modules"; \
+    fi
 
 COPY . .
 RUN npm run build
 
-# ---- Stage 2: Lightweight Node 22 runtime (Express + built-in SQLite) ----
-FROM node:22-alpine AS runner
+# ---- Stage 2: Lightweight Node 26 runtime (Express + built-in SQLite) ----
+FROM node:26-alpine AS runner
 
 WORKDIR /app
 
@@ -22,6 +32,7 @@ COPY --from=builder /app/package.json ./package.json
 COPY --from=builder /app/node_modules ./node_modules
 COPY --from=builder /app/dist ./dist
 COPY --from=builder /app/server.ts ./server.ts
+COPY --from=builder /app/markdock.config.ts ./markdock.config.ts
 
 RUN mkdir -p /data && chown -R node:node /data /app
 

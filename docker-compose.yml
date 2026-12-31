@@ -3,9 +3,15 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
+      args:
+        # Set to "true" in offline staging environments to skip npm install and use host node_modules/
+        OFFLINE_BUILD: "false"
     container_name: markdock
     ports:
       - "8080:3000"
+    env_file:
+      - path: .env
+        required: false
     environment:
       - NODE_ENV=production
       - PORT=3000
@@ -14,6 +20,8 @@ services:
       # Named volume persists shares.db across rebuilds & restarts.
       # To inspect shares.db directly on your host, replace with: ./data:/data
       - markdock-data:/data
+      # Read host markdock.config.ts directly at runtime (restart container after edits)
+      - ./markdock.config.ts:/app/markdock.config.ts:ro
     restart: unless-stopped
     healthcheck:
       test: ["CMD", "wget", "-qO-", "http://127.0.0.1:3000/api/health"]

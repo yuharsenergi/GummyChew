@@ -1,4 +1,4 @@
-import {getThemePreset} from '../data/themes';
+import {resolveThemeVars} from '../data/themes';
 import {PdfExportOptions, ThemeConfig} from '../types/workspace';
 import {renderMarkdownToSafeHtml} from './markdown';
 import {PlantUmlConfig} from './plantuml';
@@ -35,9 +35,9 @@ export function downloadStandaloneHtml(
   plantUmlConfig?: PlantUmlConfig,
   exportOptions?: Partial<PdfExportOptions>
 ): void {
-  const preset = getThemePreset(theme.presetId);
+  const {vars} = resolveThemeVars(theme);
   const htmlBody = renderMarkdownToSafeHtml(content, plantUmlConfig);
-  const cssVars = Object.entries(preset.vars)
+  const cssVars = Object.entries(vars)
     .map(([k, v]) => `${k}: ${v};`)
     .join('\n      ');
   const scalePct = Math.min(150, Math.max(50, exportOptions?.scale ?? 100));

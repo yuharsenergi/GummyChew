@@ -6,17 +6,16 @@
  *
  * Environment overrides:
  *   VITE_PLANTUML_ENABLED="true" | "false"
- *   VITE_PLANTUML_URL="https://plantuml.myhosting.com"
+ *   VITE_PLANTUML_URL="https://www.plantuml.com/plantuml"
  *   VITE_PLANTUML_FORMAT="svg" | "png"
  */
 export interface MarkDockConfig {
   plantuml: {
     /**
      * Set to true to render ```plantuml / ```puml fenced blocks using your server.
-     * Kept false by default so MarkDock makes zero external network requests offline.
      */
     enabled: boolean;
-    /** Base URL of your self-hosted PlantUML server (no trailing slash). */
+    /** Base URL of your PlantUML server (no trailing slash). */
     serverUrl: string;
     /** Output diagram format: 'svg' (crisp vector & PDF) or 'png'. */
     format: 'svg' | 'png';
@@ -25,8 +24,8 @@ export interface MarkDockConfig {
 
 export const markdockConfig: MarkDockConfig = {
   plantuml: {
-    enabled: false,
-    serverUrl: 'https://plantuml.myhosting.com',
+    enabled: true,
+    serverUrl: 'https://www.plantuml.com/plantuml',
     format: 'svg',
   },
 };

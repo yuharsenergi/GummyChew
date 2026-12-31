@@ -154,7 +154,7 @@ export function HistorySidebar({
           <>
             <div className="mb-1.5 flex items-center justify-between px-1.5">
               <span className="text-[11px] font-medium text-muted tabular-nums">
-                {filteredHistory.length} saved versions
+                {filteredHistory.length} cached file{filteredHistory.length === 1 ? '' : 's'}
               </span>
               {history.length > 0 && (
                 <button
@@ -171,10 +171,10 @@ export function HistorySidebar({
               <div className="px-3 py-8 text-center">
                 <Clock className="mx-auto h-6 w-6 text-muted/60" />
                 <p className="mt-2 text-xs font-medium text-secondary">
-                  {history.length === 0 ? 'No history yet' : 'No matching entries'}
+                  {history.length === 0 ? 'No cached files yet' : 'No matching files'}
                 </p>
                 <p className="mt-1 text-[11px] leading-relaxed text-muted">
-                  Press <kbd className="rounded border border-theme bg-canvas px-1 font-mono text-[10px]">Ctrl+S</kbd> or click Save to capture a document snapshot.
+                  Files you open or save with <kbd className="rounded border border-theme bg-canvas px-1 font-mono text-[10px]">Ctrl+S</kbd> appear here once per file.
                 </p>
               </div>
             ) : (
@@ -214,10 +214,10 @@ export function HistorySidebar({
                           type="button"
                           onClick={() => onRestoreHistory(entry, 'newTab')}
                           className="inline-flex flex-1 items-center justify-center gap-1 rounded border border-theme bg-elevated px-2 py-1 text-[11px] font-medium text-primary hover:bg-active transition-colors cursor-pointer whitespace-nowrap"
-                          title="Open this version in a new tab"
+                          title="Open this cached file in a tab"
                         >
                           <ArchiveRestore className="h-3 w-3" />
-                          New Tab
+                          Open
                         </button>
                         <button
                           type="button"
@@ -225,14 +225,14 @@ export function HistorySidebar({
                           className="rounded border border-theme bg-canvas px-2 py-1 text-[11px] text-secondary hover:bg-elevated hover:text-primary transition-colors cursor-pointer whitespace-nowrap"
                           title="Replace the active tab content"
                         >
-                          Restore
+                          Replace
                         </button>
                         <button
                           type="button"
                           onClick={() => onDeleteHistory(entry.id)}
                           className="rounded p-1 text-muted hover:bg-elevated hover:text-rose-500 transition-colors cursor-pointer"
-                          title="Delete snapshot"
-                          aria-label="Delete snapshot"
+                          title="Remove from history"
+                          aria-label="Remove from history"
                         >
                           <Trash2 className="h-3 w-3" />
                         </button>

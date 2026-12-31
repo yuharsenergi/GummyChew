@@ -4,9 +4,11 @@ export type ThemePresetId =
   | 'obsidian-ink'
   | 'midnight-code'
   | 'forest-night'
+  | 'colorblind-dark'
   | 'crisp-paper'
   | 'warm-sepia'
-  | 'soft-slate';
+  | 'soft-slate'
+  | 'colorblind-light';
 
 export type AccentId =
   | 'indigo'
@@ -19,6 +21,23 @@ export type AccentId =
 export type PreviewFontFamily = 'sans' | 'serif' | 'mono';
 
 export type ViewMode = 'split' | 'editor' | 'preview';
+
+export type SplitDirection = 'horizontal' | 'vertical';
+
+export interface CustomThemeColors {
+  enabled: boolean;
+  bgCanvas?: string;
+  bgSurface?: string;
+  editorBg?: string;
+  textPrimary?: string;
+  textSecondary?: string;
+  accent?: string;
+}
+
+export interface AutoSaveConfig {
+  enabled: boolean;
+  intervalMinutes: 1 | 2 | 3 | 4 | 5;
+}
 
 export interface ThemePreset {
   id: ThemePresetId;
@@ -49,7 +68,11 @@ export interface ThemeConfig {
   wordWrap: boolean;
   showLineNumbers: boolean;
   syncScroll: boolean;
-  zoom: number;
+  /** @deprecated kept optional to migrate legacy zoom preference */
+  zoom?: number;
+  editorZoom: number;
+  previewZoom: number;
+  customColors?: CustomThemeColors;
 }
 
 export interface MarkdownTab {
@@ -72,6 +95,7 @@ export interface HistoryEntry {
   reason: 'manual' | 'auto' | 'import' | 'snapshot';
   wordCount: number;
   charCount: number;
+  sourceFileName?: string;
 }
 
 export interface CursorStats {
